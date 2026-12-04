@@ -150,54 +150,54 @@ async function showCampaignDetails(draw, trigger) {
     root.replaceChildren();
     root.classList.toggle('campaign-details-host', Boolean(data.isHost));
     const overview = detailSection(root, 'Campaign overview');
-    detailItem(overview, campaign.title, campaign.description || 'No description');
-    detailItem(overview, 'Who can participate', campaignAudienceLabel(campaign));
-    detailItem(overview,
-      campaign.entry_mode === 'transfer'
-        ? `${campaign.entry_item} · ${campaign.quantity_per_ticket} per entry · ${campaign.verified_entries ?? 0} / ${campaign.minimum_entries} verified`
-        : `${campaign.entry_count ?? 0} free entries`,
-      campaign.closes_at ? 'Closes ' + displayDate(campaign.closes_at) : 'Waiting for the minimum entry threshold');
+    detailItem(overview, campaign.title, campaign.description || 'No description provided.');
+    detailItem(overview, 'Eligibility', campaignAudienceLabel(campaign));
     if (campaign.entry_mode === 'transfer') {
-      detailItem(overview, 'Entry eligibility', campaignAudienceLabel(campaign));
+      detailItem(overview, 'Entry requirement',
+        `${campaign.quantity_per_ticket} ${campaign.entry_item} per entry${campaign.deposit_mode === 'range' && campaign.maximum_deposit ? ` (up to ${campaign.maximum_deposit})` : ''}`);
+      detailItem(overview, 'Verified entries',
+        `${campaign.verified_entries ?? 0} of ${campaign.minimum_entries} required`);
+      const prizes = detailSection(root, 'Rewards');
+      const prizeRows = Array.isArray(campaign.prizes) ? campaign.prizes : [];
+      if (prizeRows.length) {
+        const list = element('ul', '');
+        list.className = 'detail-bullet-list';
+        for (const [index, prize] of prizeRows.entries()) {
+          const label = campaign.prize_mode === 'pool'
+            ? `Tier ${index + 1}: ${prize.percentage}% of the entry pool`
+            : `Tier ${index + 1}: ${prize.quantity} × ${prize.item}`;
+          list.append(element('li', label));
+        }
+        if (campaign.prize_mode === 'pool') {
+          const allocated = prizeRows.reduce((sum, prize) => sum + Number(prize.percentage || 0), 0);
+          if (allocated < 100) list.append(element('li', `${Number((100 - allocated).toFixed(2))}% unallocated`));
+        }
+        prizes.append(list);
+      } else {
+        prizes.append(element('p', 'Prize details not provided.'));
+      }
+      detailItem(overview, 'Minimum entries', String(campaign.minimum_entries));
+      if (campaign.closes_at) detailItem(overview, 'Closes', displayDate(campaign.closes_at));
+      if (campaign.reveal_delay_hours) detailItem(overview, 'Winner reveal', `${campaign.reveal_delay_hours} hours after finalization`);
       if (campaign.audience === 'faction' && campaign.faction_id) {
-        detailItem(overview, 'Required faction ID', String(campaign.faction_id));
+        detailItem(overview, 'Required faction', `Faction #${campaign.faction_id}`);
       }
-      detailItem(overview, 'Entry item', `${campaign.entry_item} (Torn item ID: ${campaign.entry_item_id ?? 'not recorded'})`);
-      detailItem(overview, 'Entry deposit',
-        campaign.deposit_mode === 'range'
-          ? `Between ${campaign.quantity_per_ticket} and ${campaign.maximum_deposit} ${campaign.entry_item} per entry`
-          : `${campaign.quantity_per_ticket} ${campaign.entry_item} per entry`);
-      detailItem(overview, 'Prize configuration',
-        `${campaign.prize_mode === 'pool' ? 'Percentage of collected entry pool' : 'Fixed item prizes'} · ${prizeSummary(campaign)}`);
-      detailItem(overview, 'Entry threshold',
-        `${campaign.minimum_entries} verified entries required${campaign.days_after_threshold ? `; closes ${campaign.days_after_threshold} days after threshold is reached` : ''}`);
-      detailItem(overview, 'Winner reveal delay',
-        campaign.reveal_delay_hours ? `${campaign.reveal_delay_hours} hours after finalization` : 'Not specified');
-      detailItem(overview, 'Closing policy', campaign.closing_policy || 'Not specified');
-      detailItem(overview, 'Current entry pool', campaign.pool_quantity == null ? 'Not available' : String(campaign.pool_quantity));
-      detailItem(overview, 'Campaign created', campaign.created_at ? displayDate(campaign.created_at) : 'Not available');
-      if (campaign.threshold_reached_at) {
-        detailItem(overview, 'Minimum threshold reached', displayDate(campaign.threshold_reached_at));
-      }
-      if (campaign.entry_verification) {
-        detailItem(overview, 'Entry verification settings', typeof campaign.entry_verification === 'string'
-          ? campaign.entry_verification : JSON.stringify(campaign.entry_verification, null, 2));
-      }
-      if (campaign.max_tickets_per_player) detailItem(overview, 'Entry limit per player', String(campaign.max_tickets_per_player));
-      if (campaign.fair_entry_rules) {
-        const rules = typeof campaign.fair_entry_rules === 'string'
-          ? campaign.fair_entry_rules
-          : JSON.stringify(campaign.fair_entry_rules, null, 2);
-        detailItem(overview, 'Fair-entry rules', rules);
-      }
+    } else {
+      detailItem(overview, 'Entries', String(campaign.entry_count ?? 0));
+      if (campaign.closes_at) detailItem(overview, 'Closes', displayDate(campaign.closes_at));
     }
-    if (campaign.reveal_at) detailItem(overview, 'Winner reveal', displayDate(campaign.reveal_at));
-    if (campaign.cancellation_reason) detailItem(overview, 'Cancellation reason', campaign.cancellation_reason);
+    if (campaign.reveal_at) detailItem(overview, 'Reveal time', displayDate(campaign.reveal_at));
+    if (campaign.cancellation_reason) detailItem(overview, 'Cancellation', campaign.cancellation_reason);
+
     if (data.entryToken) {
-      const code = detailItem(overview, 'Your Torn transfer message code', data.entryToken);
-      const instruction = element('p', 'Copy this exact code into the message field when sending the required item in Torn. Transfers without this code cannot be matched to this campaign.');
-      code.append(instruction);
-      const copyCode = element('button', 'Copy entry code');
+      const tokenSection = detailSection(root, 'Torn transfer message code',
+        'You must include this exact code in the message when sending your entry item in Torn. Without it, the transfer cannot be matched to your entry.');
+      const code = element('code', data.entryToken);
+      code.className = 'campaign-entry-token';
+      const codeRow = element('div', '');
+      codeRow.className = 'campaign-entry-token-row';
+      codeRow.append(code);
+      const copyCode = element('button', 'Copy code');
       copyCode.className = 'secondary';
       copyCode.type = 'button';
       copyCode.onclick = async () => {
@@ -205,10 +205,21 @@ async function showCampaignDetails(draw, trigger) {
           await navigator.clipboard.writeText(data.entryToken);
           copyCode.textContent = 'Copied!';
         } catch {
-          status('Select and copy the entry code manually: ' + data.entryToken);
+          code.classList.add('campaign-entry-token-selectable');
+          status('Select and copy the transfer code shown above.');
         }
       };
-      code.append(copyCode);
+      codeRow.append(copyCode);
+      tokenSection.append(codeRow);
+      const instructions = element('ul', '');
+      instructions.className = 'detail-bullet-list';
+      instructions.append(element('li', `Send ${campaign.quantity_per_ticket} ${campaign.entry_item} to the campaign host.`));
+      instructions.append(element('li', 'Paste the code above into the Torn transfer message field.'));
+      instructions.append(element('li', 'Use the same Torn account that enrolled in this campaign.'));
+      tokenSection.append(instructions);
+    } else if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost && !data.enrolled) {
+      const tokenNotice = detailSection(root, 'Entry message code');
+      tokenNotice.append(element('p', 'Enroll in this campaign first. Your unique transfer message code will appear here immediately after enrollment.'));
     }
     if (data.isHost && data.sync) {
       detailItem(overview, 'Log sync', data.sync.checked_through
