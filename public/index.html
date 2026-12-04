@@ -14,7 +14,7 @@
     <header class="topbar">
       <a class="brand" href="/"><span class="mark" aria-hidden="true">✦</span> Torn Lucky Draw</a>
       <div id="account" class="account" hidden>
-        <span id="player"></span><button id="logout" class="secondary" type="button">Sign out</button>
+        <span id="player"></span><button id="open-notifications" class="secondary" type="button" hidden>Notifications <span id="notification-count"></span></button><button id="logout" class="secondary" type="button">Sign out</button>
       </div>
     </header>
     <div class="hero">
@@ -118,6 +118,11 @@
     <span class="light-edge" aria-hidden="true"></span>
     <div class="dialog-head"><h2 id="campaign-details-heading">Campaign details</h2><button id="close-campaign" class="secondary" type="button">Close</button></div>
     <div id="campaign-details-content"></div>
+  </dialog>
+  <dialog id="notifications-dialog" class="surface" aria-labelledby="notifications-heading">
+    <div class="dialog-head"><h2 id="notifications-heading">Notifications</h2><button id="close-notifications" class="secondary" type="button">Close</button></div>
+    <div id="notifications-list"></div>
+    <button id="mark-all-read" class="secondary" type="button">Mark all as read</button>
   </dialog>
   <dialog id="report-dialog" class="surface" aria-labelledby="report-heading">
     <div class="dialog-head"><h2 id="report-heading">Report a draw</h2><button id="close-report" class="secondary" type="button">Close</button></div>
