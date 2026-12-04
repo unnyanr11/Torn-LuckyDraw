@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { tornGet } from './torn.mjs';
 import { decryptTornKey, encryptTornKey } from './lucky-draw-credentials.mjs';
 import { syncCampaignPage } from './lucky-draw-sync.mjs';
+import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const expiry = 12 * 60 * 60 * 1000;
@@ -66,7 +67,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   async function processDue(now = Date.now()) {
     await db.transaction(async tx => {
       const { rows: due } = await tx.query(
-        'SELECT id FROM torn_lucky_draw.campaigns WHERE drawn_at IS NULL AND closes_at <= $1 ORDER BY closes_at, id LIMIT 25 FOR UPDATE SKIP LOCKED',
+        'SELECT id FROM torn_lucky_draw.campaigns WHERE entry_mode = 'free' AND drawn_at IS NULL AND closes_at <= $1 ORDER BY closes_at, id LIMIT 25 FOR UPDATE SKIP LOCKED',
         [now],
       );
       for (const { id } of due) {
@@ -80,6 +81,30 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         );
       }
     });
+  }
+
+  async function processTransferCampaigns(now = Date.now()) {
+    if (!credentialSecret) return;
+    const { rows } = await db.query(`
+      SELECT c.id, c.creator_id
+        FROM torn_lucky_draw.campaigns c
+        JOIN torn_lucky_draw.sync_state s ON s.campaign_id = c.id
+       WHERE c.entry_mode = 'transfer' AND c.drawn_at IS NULL AND c.cancelled_at IS NULL
+         AND (s.last_sync_at IS NULL OR s.last_sync_at <= $1)
+       ORDER BY c.closes_at NULLS FIRST, c.id
+       LIMIT 5
+    `, [now - 60000]);
+    for (const campaign of rows) {
+      try {
+        await syncCampaignPage({
+          database: db, campaignId: campaign.id, ownerId: campaign.creator_id,
+          credentialSecret, torn, now,
+        });
+        await finalizeTransferCampaign(db, campaign.id, now);
+      } catch {
+        // Keep the worker resilient; the host can inspect and retry from the campaign card.
+      }
+    }
   }
 
   const handler = async (req, res) => {
@@ -331,7 +356,8 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           database: db, campaignId: syncMatch[1], ownerId: viewer.id,
           credentialSecret, torn, now,
         });
-        return send(200, result);
+        const finalization = await finalizeTransferCampaign(db, syncMatch[1], now);
+        return send(200, { ...result, finalization });
       }
 
       const match = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(enter|report)$/.exec(pathname);
@@ -399,6 +425,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     }
   };
   handler.processDue = processDue;
+  handler.processTransferCampaigns = processTransferCampaigns;
   return handler;
 }
 
@@ -412,7 +439,17 @@ export function createApp(options) {
     try { await handler.processDue(); } catch { console.error('Could not process scheduled draws.'); }
     finally { processing = false; }
   }, 5000).unref();
+  let transferProcessing = false;
+  const transferInterval = setInterval(async () => {
+    if (transferProcessing) return;
+    transferProcessing = true;
+    try { await handler.processTransferCampaigns(); } catch { console.error('Could not process transfer campaigns.'); }
+    finally { transferProcessing = false; }
+  }, 60000).unref();
 
-  server.on('close', () => clearInterval(interval));
+  server.on('close', () => {
+    clearInterval(interval);
+    clearInterval(transferInterval);
+  });
   return server;
 }
