@@ -189,6 +189,18 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
   return { counted, refunds, waiting };
 }
 
+export async function checkCampaignEligibility({ database: db, campaign, playerId, credentialSecret, torn = tornGet }) {
+  const result = await verifyAudience(db, campaign, { sender_player_id: playerId }, credentialSecret, torn);
+  if (result.waiting) return { eligible: false, reason: 'Sign in with a valid Torn key so your campaign eligibility can be verified.' };
+  if (campaign.audience === 'new_players' && (result.level < 1 || result.level > 15)) {
+    return { eligible: false, reason: 'This campaign is restricted to players at level 1–15.' };
+  }
+  if (campaign.audience === 'faction' && Number(result.factionId) !== Number(campaign.faction_id)) {
+    return { eligible: false, reason: 'This campaign is restricted to members of its host faction.' };
+  }
+  return { eligible: true, level: result.level ?? null, factionId: result.factionId ?? null };
+}
+
 /** Fetch and persist one bounded page of official Torn received-transfer logs. */
 export async function syncCampaignPage({ database: db, campaignId, ownerId, credentialSecret, torn = tornGet, now = Date.now() }) {
   if (!credentialSecret) throw Object.assign(new Error('The site encryption secret is not configured.'), { status: 503 });
