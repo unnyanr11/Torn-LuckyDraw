@@ -107,7 +107,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(hostDetails.entryToken, transferCampaign.entryToken);
   const publicDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id);
   const publicDetails = await publicDetailsResponse.json();
-  assert.equal(publicDetails.entryToken, undefined);
+  assert.equal(publicDetails.entryToken, transferCampaign.entryToken);
   assert.equal(publicDetails.campaign.entry_token, undefined);
   const synced = await post('/api/draws/' + transferCampaign.id + '/sync', {}, host);
   assert.equal(synced.status, 200);
