@@ -607,6 +607,42 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { cancelled: true });
       }
 
+      const nameMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/name$/.exec(pathname);
+      if (nameMatch) {
+        const newName = typeof body.name === 'string' ? body.name.trim() : '';
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (!newName || newName.length > 100 || reason.length < 3 || reason.length > 2000) {
+          throw new RequestError(400, 'Enter a display name (1–100 characters) and correction reason (3–2,000 characters).');
+        }
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT creator_id, reveal_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [nameMatch[1]],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can correct a winner display name.');
+          if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Winner names can be corrected only after the results are revealed.');
+          const { rows: [winner] } = await tx.query(
+            'SELECT player_id, player_name FROM torn_lucky_draw.winners WHERE campaign_id = $1 AND prize_rank = $2 FOR UPDATE',
+            [nameMatch[1], Number(nameMatch[2])],
+          );
+          if (!winner) throw new RequestError(404, 'Winner not found.');
+          if (winner.player_name === newName) throw new RequestError(400, 'The display name is unchanged.');
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.name_audit (campaign_id, prize_rank, old_name, new_name, reason, changed_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [nameMatch[1], Number(nameMatch[2]), winner.player_name, newName, reason, now],
+          );
+          await tx.query(
+            'UPDATE torn_lucky_draw.winners SET player_name = $3, name_corrected_at = $4, name_correction_reason = $5 WHERE campaign_id = $1 AND prize_rank = $2',
+            [nameMatch[1], Number(nameMatch[2]), newName, now, reason],
+          );
+          if (Number(nameMatch[2]) === 1) {
+            await tx.query('UPDATE torn_lucky_draw.campaigns SET winner_name = $2 WHERE id = $1', [nameMatch[1], newName]);
+          }
+        });
+        return send(200, { corrected: true });
+      }
+
       const paidMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/paid$/.exec(pathname);
       if (paidMatch) {
         const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
