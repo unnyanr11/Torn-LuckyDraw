@@ -210,7 +210,8 @@ export async function syncCampaignPage({ database: db, campaignId, ownerId, cred
       'SELECT * FROM torn_lucky_draw.sync_state WHERE campaign_id = $1 FOR UPDATE',
       [campaignId],
     );
-    if (!sync || JSON.stringify(sync.parameters) !== JSON.stringify(prepared.parameters)) {
+    const canonical = value => JSON.stringify(Object.entries(value ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+    if (!sync || canonical(sync.parameters) !== canonical(prepared.parameters)) {
       throw Object.assign(new Error('Another sync advanced this campaign. Refresh and retry.'), { status: 409 });
     }
     for (const event of events) {
