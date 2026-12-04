@@ -94,26 +94,47 @@ function card(draw, viewer) {
     });
     node.append(enter);
   }
-  if (draw.entry_mode === 'transfer' && viewer && draw.is_creator && draw.drawn_at === null && draw.cancelled_at === null) {
-    const sync = element('button', 'Sync received transfers');
-    sync.className = 'secondary';
-    sync.onclick = () => act(sync, async () => {
-      const result = await request('/api/draws/' + draw.id + '/sync', {});
-      const summary = result.idle
-        ? 'No new received logs to sync.'
-        : `Sync checked ${result.matched ?? 0} matching transfers: ${result.counted ?? 0} counted, ${result.refunds ?? 0} flagged for refund, ${result.waiting ?? 0} awaiting eligibility.`;
-      status(summary);
-      await refresh();
-    });
-    node.append(sync);
-  }
   const details = element('button', 'Campaign details');
   details.className = 'secondary';
   details.onclick = () => showCampaignDetails(draw, details);
   node.append(details);
-  const link = element('a', 'Shareable draw link');
-  link.href = drawInvitationLink(location.href, draw.id);
-  node.append(link);
+  const shareUrl = drawInvitationLink(location.href, draw.id);
+  const share = element('div', '');
+  share.className = 'share-link';
+  const link = element('a', shareUrl);
+  link.href = shareUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  const copy = element('button', 'Copy link');
+  copy.className = 'secondary share-copy';
+  copy.type = 'button';
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      copy.textContent = 'Copied!';
+      status('Shareable draw link copied.');
+      setTimeout(() => { copy.textContent = 'Copy link'; }, 1800);
+    } catch {
+      const field = document.createElement('textarea');
+      field.value = shareUrl;
+      field.setAttribute('readonly', '');
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.append(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      if (copied) {
+        copy.textContent = 'Copied!';
+        status('Shareable draw link copied.');
+        setTimeout(() => { copy.textContent = 'Copy link'; }, 1800);
+      } else {
+        status('Copy failed. Select and copy the shareable link.');
+      }
+    }
+  };
+  share.append(link, copy);
+  node.append(share);
   if (viewer && !draw.is_creator) {
     const report = element('button', 'Report draw');
     report.className = 'secondary';
