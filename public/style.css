@@ -147,3 +147,18 @@ dialog form button { justify-self: start; }
 .detail-item:first-child { border-top: 0; padding-top: 0; }
 .detail-item p { color: var(--muted); font-size: .82rem; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+.prize-tier-editor { display: grid; gap: .7rem; padding: .9rem; border: 1px solid var(--line); border-radius: 12px; background: #0b0c1180; }
+.prize-tier-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.prize-tier-heading strong { font-size: .9rem; }
+.prize-tier-rows { display: grid; gap: .55rem; }
+.prize-tier-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; padding: .65rem; border: 1px solid #ffffff18; border-radius: 9px; background: #ffffff05; }
+.prize-tier-row:has([data-prize-item]) { grid-template-columns: minmax(0, 1fr) 100px auto; }
+.prize-tier-row label { min-width: 0; }
+.prize-tier-row select { min-height: 40px; }
+.remove-tier { min-height: 40px; white-space: nowrap; }
+#prize-tier-summary.is-over-limit { color: #ff9b9b; }
+@media (max-width: 430px) {
+  .prize-tier-row:has([data-prize-item]) { grid-template-columns: minmax(0, 1fr) 84px; }
+  .prize-tier-row:has([data-prize-item]) .remove-tier { grid-column: 1 / -1; justify-self: end; }
+}
