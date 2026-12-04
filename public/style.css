@@ -163,3 +163,27 @@ dialog form button { justify-self: start; }
   .prize-tier-row:has([data-prize-item]) { grid-template-columns: minmax(0, 1fr) 84px; }
   .prize-tier-row:has([data-prize-item]) .remove-tier { grid-column: 1 / -1; justify-self: end; }
 }
+
+
+.share-link {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .55rem;
+  width: 100%;
+  margin-top: .35rem;
+}
+.draw-card .share-link a {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: .35rem 0;
+}
+.share-copy {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: .45rem .8rem;
+}
+
+.detail-item p { overflow-wrap: anywhere; white-space: pre-wrap; }

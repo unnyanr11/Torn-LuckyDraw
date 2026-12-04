@@ -219,7 +219,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const receipts = viewer
           ? await db.query(
             isHost
-              ? 'SELECT log_id, sender_player_id, received_at, kind, assets, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 ORDER BY received_at DESC, log_id LIMIT 200'
+              ? 'SELECT log_id, sender_player_id, received_at, kind, assets, message, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 ORDER BY received_at DESC, log_id'
               : 'SELECT log_id, sender_player_id, received_at, kind, assets, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY received_at DESC, log_id LIMIT 100',
             isHost ? [campaign.id] : [campaign.id, viewer.id],
           )
