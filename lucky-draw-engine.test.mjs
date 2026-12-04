@@ -40,7 +40,7 @@ test('audience eligibility is verified and never guessed', () => {
 });
 
 test('cash receipts and post-close transfers are handled correctly', () => {
-  const cash = { ...campaign, entry_item: 'Cash' };
+  const cash = { ...campaign, entry_item: 'Cash', quantity_per_ticket: 5000000, maximum_deposit: 5000000 };
   const money = { ...receipt, kind: 'cash', assets: [{ quantity: 5000000 }] };
   assert.equal(classifyReceivedTransfer({ campaign: cash, receipt: money, entryItemId: null }).state, 'counted');
   assert.equal(classifyReceivedTransfer({ campaign: { ...cash, closes_at: 999000 }, receipt: money }).state, 'refund');
