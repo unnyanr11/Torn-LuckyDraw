@@ -147,3 +147,7 @@ dialog form button { justify-self: start; }
 .detail-item:first-child { border-top: 0; padding-top: 0; }
 .detail-item p { color: var(--muted); font-size: .82rem; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+
+/* Configurable prize tier editor */
+.tier-editor-heading{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:.75rem 0 .5rem}.prize-tier-editor{display:grid;gap:.55rem}.prize-tier-row{display:grid;grid-template-columns:2.5rem minmax(0,1fr) minmax(5rem,.55fr) auto;align-items:center;gap:.55rem;padding:.65rem;border:1px solid rgba(255,255,255,.09);border-radius:12px;background:rgba(255,255,255,.025)}.prize-tier-row>span:first-child{color:var(--muted,#a5a5b0);font-weight:650}.prize-tier-row input{min-width:0;width:100%}.prize-tier-row button{white-space:nowrap}.prize-tier-row:has([data-tier-item]){grid-template-columns:2.5rem minmax(0,1fr) minmax(5rem,.45fr) auto}#prize-tier-summary[data-over=true]{color:#ff8d8d}@media(max-width:520px){.prize-tier-row{grid-template-columns:2rem minmax(0,1fr) auto}.prize-tier-row>span:nth-child(3){display:none}.prize-tier-row:has([data-tier-item]){grid-template-columns:2rem minmax(0,1fr) minmax(4rem,.5fr) auto}.prize-tier-row button{padding:.5rem}}
