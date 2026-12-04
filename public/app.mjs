@@ -50,6 +50,7 @@ function card(draw, viewer) {
   if (draw.entry_mode === 'transfer') {
     const verified = Number(draw.verified_entries ?? 0);
     node.append(element('p', `${verified} / ${draw.minimum_entries} verified entries · ${draw.quantity_per_ticket} ${draw.entry_item} per entry`));
+    if (Number(draw.pending_entries ?? 0) > 0) node.append(element('p', `${draw.pending_entries} transfers awaiting eligibility`));
     node.append(element('p', draw.closes_at
       ? 'Entries close ' + new Date(draw.closes_at).toLocaleString()
       : 'Waiting for the minimum verified entries.'));
@@ -60,7 +61,7 @@ function card(draw, viewer) {
     const result = element('p', 'Campaign cancelled.');
     result.className = 'result';
     node.append(result);
-  } else if (draw.drawn_at !== null && draw.entry_mode === 'transfer' && draw.reveal_at && Date.parse(draw.reveal_at) > Date.now()) {
+  } else if (draw.drawn_at !== null && draw.entry_mode === 'transfer' && draw.reveal_at && Number(draw.reveal_at) > Date.now()) {
     const result = element('p', 'Winners sealed · Results reveal ' + new Date(draw.reveal_at).toLocaleString());
     result.className = 'result';
     node.append(result);
@@ -79,6 +80,19 @@ function card(draw, viewer) {
       await refresh();
     });
     node.append(enter);
+  }
+  if (draw.entry_mode === 'transfer' && viewer && draw.is_creator && draw.drawn_at === null && draw.cancelled_at === null) {
+    const sync = element('button', 'Sync received transfers');
+    sync.className = 'secondary';
+    sync.onclick = () => act(sync, async () => {
+      const result = await request('/api/draws/' + draw.id + '/sync', {});
+      const summary = result.idle
+        ? 'No new received logs to sync.'
+        : `Sync checked ${result.matched ?? 0} matching transfers: ${result.counted ?? 0} counted, ${result.refunds ?? 0} flagged for refund, ${result.waiting ?? 0} awaiting eligibility.`;
+      status(summary);
+      await refresh();
+    });
+    node.append(sync);
   }
   const link = element('a', 'Shareable draw link');
   link.href = drawInvitationLink(location.href, draw.id);
