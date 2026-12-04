@@ -115,7 +115,7 @@ function renderDraws() {
   if (!currentCampaigns) return;
   const now = Date.now();
   const ordered = currentCampaigns.filter(draw => {
-    const open = draw.drawn_at === null && draw.closes_at > now;
+    const open = !draw.cancelled_at && draw.drawn_at === null && (draw.entry_mode === 'transfer' ? draw.closes_at === null || draw.closes_at > now : draw.closes_at > now);
     return filter === 'all' || (filter === 'open' ? open : !open);
   }).sort((a, b) => Number(b.id === invitation) - Number(a.id === invitation));
   const cards = ordered.map(draw => card(draw, currentViewer));
