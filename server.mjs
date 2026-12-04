@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { tornGet } from './torn.mjs';
 import { decryptTornKey, encryptTornKey } from './lucky-draw-credentials.mjs';
-import { syncCampaignPage } from './lucky-draw-sync.mjs';
+import { checkCampaignEligibility, syncCampaignPage } from './lucky-draw-sync.mjs';
 import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -178,6 +178,12 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         campaign.verified_entries = stats.verified_entries;
         campaign.pending_entries = stats.pending_entries;
         const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
+        const enrollment = viewer && campaign.entry_mode === 'transfer'
+          ? (await db.query(
+            'SELECT 1 FROM torn_lucky_draw.enrollments WHERE campaign_id = $1 AND player_id = $2',
+            [campaign.id, viewer.id],
+          )).rows[0] ?? null
+          : null;
         const revealed = campaign.entry_mode !== 'transfer' || (campaign.reveal_at != null && Number(campaign.reveal_at) <= now);
         const publicCampaign = { ...campaign };
         delete publicCampaign.entry_token;
@@ -217,7 +223,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
           : null;
         return send(200, {
-          campaign: publicCampaign, isHost,
+          campaign: publicCampaign, isHost, enrolled: Boolean(enrollment),
           entryToken: isHost ? campaign.entry_token : undefined,
           submissions: submissions.rows, receipts: receipts.rows,
           refunds: refunds.rows, winners: winners.rows, sync,
@@ -412,6 +418,35 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           );
         });
         return send(201, { id, entryToken });
+      }
+
+      const enrollMatch = /^\/api\/draws\/([a-f0-9-]{36})\/enroll$/.exec(pathname);
+      if (enrollMatch) {
+        stage = 'campaign_enroll';
+        const { rows: [campaign] } = await db.query(
+          'SELECT * FROM torn_lucky_draw.campaigns WHERE id = $1',
+          [enrollMatch[1]],
+        );
+        if (!campaign) throw new RequestError(404, 'Campaign not found.');
+        if (campaign.entry_mode !== 'transfer') throw new RequestError(400, 'Only transfer campaigns use enrollment.');
+        if (String(campaign.creator_id) === String(viewer.id)) throw new RequestError(403, 'Hosts cannot enroll in their own campaigns.');
+        if (campaign.cancelled_at !== null || campaign.drawn_at !== null || (campaign.closes_at !== null && Number(campaign.closes_at) <= now)) {
+          throw new RequestError(409, 'Enrollment is closed.');
+        }
+        const eligibility = await checkCampaignEligibility({
+          database: db, campaign, playerId: viewer.id, credentialSecret, torn,
+        });
+        if (!eligibility.eligible) throw new RequestError(403, eligibility.reason);
+        await db.query(`
+          INSERT INTO torn_lucky_draw.enrollments (
+            campaign_id, player_id, player_name, enrolled_at, verified_level, verified_faction_id
+          ) VALUES ($1, $2, $3, $4, $5, $6)
+          ON CONFLICT (campaign_id, player_id) DO UPDATE SET
+            player_name = EXCLUDED.player_name,
+            verified_level = EXCLUDED.verified_level,
+            verified_faction_id = EXCLUDED.verified_faction_id
+        `, [campaign.id, viewer.id, viewer.name, now, eligibility.level, eligibility.factionId]);
+        return send(200, { enrolled: true });
       }
 
       const syncMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/sync$/.exec(pathname);
