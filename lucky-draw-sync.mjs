@@ -88,6 +88,10 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
       [campaign.id, receipt.sender_player_id, 'rejected'],
     );
     const eligibility = await verifyAudience(db, campaign, receipt, secret, torn);
+    const { rows: [enrollment] } = await db.query(
+      'SELECT 1 FROM torn_lucky_draw.enrollments WHERE campaign_id = $1 AND player_id = $2',
+      [campaign.id, receipt.sender_player_id],
+    );
     const decision = classifyReceivedTransfer({
       campaign,
       receipt: {
@@ -98,6 +102,7 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
       },
       entryItemId: campaign.entry_item_id,
       alreadyEntered: Boolean(existing),
+      enrolled: Boolean(enrollment),
       level: eligibility.level ?? null,
       factionId: eligibility.factionId ?? null,
     });
