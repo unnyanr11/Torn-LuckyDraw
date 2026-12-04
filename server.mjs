@@ -141,7 +141,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         await processDue(now);
         const { rows } = await db.query(`
           SELECT row_to_json(draw) AS campaign FROM (
-            SELECT c.id, c.title, c.description, c.closes_at, c.drawn_at, c.winner_id, c.winner_name,
+            SELECT c.id, c.title, c.description, c.closes_at, c.drawn_at,
+              CASE WHEN c.entry_mode = 'transfer' AND c.reveal_at > $3 THEN NULL ELSE c.winner_id END AS winner_id,
+              CASE WHEN c.entry_mode = 'transfer' AND c.reveal_at > $3 THEN NULL ELSE c.winner_name END AS winner_name,
               c.entry_mode, c.audience, c.faction_id, c.entry_item, c.quantity_per_ticket,
               c.max_tickets_per_player, c.prize_mode, c.prizes, c.deposit_mode,
               c.maximum_deposit, c.minimum_entries, c.days_after_threshold,
@@ -150,12 +152,12 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               coalesce(c.creator_id = $1, false) AS is_creator,
               (SELECT count(*) FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id) AS entry_count,
               (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'approved') AS verified_entries,
-              (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'pending') AS pending_entries,
+              (SELECT count(*) FROM torn_lucky_draw.receipts r WHERE r.campaign_id = c.id AND r.state = 'awaiting_eligibility') AS pending_entries,
               EXISTS(SELECT 1 FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id AND e.player_id = $1) AS entered
             FROM torn_lucky_draw.campaigns c
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
           ) draw
-        `, [viewer?.id ?? 0, url.searchParams.get('draw')]);
+        `, [viewer?.id ?? 0, url.searchParams.get('draw'), now]);
         return send(200, { viewer, campaigns: rows.map(row => row.campaign) });
       }
 
