@@ -474,7 +474,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             verified_level = EXCLUDED.verified_level,
             verified_faction_id = EXCLUDED.verified_faction_id
         `, [campaign.id, viewer.id, viewer.name, now, eligibility.level, eligibility.factionId]);
-        return send(200, { enrolled: true });
+        return send(200, { enrolled: true, entryToken: campaign.entry_token });
       }
 
       const syncMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/sync$/.exec(pathname);
