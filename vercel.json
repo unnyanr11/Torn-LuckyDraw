@@ -4,7 +4,8 @@
   "outputDirectory": "public",
   "functions": {
     "api/**/*.mjs": {
-      "includeFiles": "database/supabase-root-2021.pem"
+      "includeFiles": "database/supabase-root-2021.pem",
+      "maxDuration": 60
     }
   },
   "headers": [
