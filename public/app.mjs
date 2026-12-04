@@ -424,83 +424,67 @@ const createForm = $('create');
 
 const prizeTierRows = $('prize-tier-rows');
 const prizeTierSummary = $('prize-tier-summary');
-const prizeItems = [
-  'Xanax', 'Donator Pack', 'Drug Pack', 'Energy Drink', 'Feathery Hotel Coupon',
-  'Erotic DVD', 'Lottery Voucher', 'Mysterious Voucher', 'Casino Pass',
-  'Box of Chocolate', 'Bottle of Beer', 'Bottle of Champagne', 'Bottle of Wine',
-  'Six-Pack of Alcohol', 'Small First Aid Kit', 'First Aid Kit', 'Morphine',
-  'Neumune Tablet', 'Empty Blood Bag', 'Blood Bag', 'Parachute', 'Can of Red Cow',
-  'Can of Munster', 'Can of Santa Sho', 'Can of X-MASS', 'Can of Rockstar',
-  'Can of Tourine Elite', 'Can of Goose Juice', 'Can of Damp Valley',
-  'Can of Crocozade', 'Can of Taurine Elite'
-];
-const percentageOptions = Array.from({ length: 100 }, (_, index) => index + 1);
-const quantityOptions = Array.from({ length: 100 }, (_, index) => index + 1);
 
-function makeSelect(values, selected, label, suffix = '') {
-  const select = document.createElement('select');
-  select.setAttribute('aria-label', label);
-  for (const value of values) {
-    const option = document.createElement('option');
-    option.value = String(value);
-    option.textContent = suffix ? value + suffix : String(value);
-    option.selected = String(value) === String(selected);
-    select.append(option);
-  }
-  return select;
+function makeTierInput(type, value, label, attributes = {}) {
+  const input = document.createElement('input');
+  input.type = type;
+  input.value = String(value);
+  input.setAttribute('aria-label', label);
+  for (const [key, val] of Object.entries(attributes)) input.setAttribute(key, String(val));
+  return input;
 }
 
 function renderPrizeTiers() {
   const mode = createForm.elements.prizeMode.value;
   const rows = [...prizeTierRows.children];
   const total = rows.reduce((sum, row) => sum + (mode === 'pool'
-    ? Number(row.querySelector('[data-prize-percent]').value)
+    ? (Number(row.querySelector('[data-prize-percent]').value) || 0)
     : 0), 0);
   prizeTierSummary.textContent = mode === 'pool'
-    ? `Allocated: ${total}% · Remaining: ${Math.max(0, 100 - total)}%`
-    : `${rows.length} fixed prize tier${rows.length === 1 ? '' : 's'} selected.`;
+    ? `Allocated: ${Number(total.toFixed(2))}% · Remaining: ${Number(Math.max(0, 100 - total).toFixed(2))}%`
+    : `${rows.length} fixed prize tier${rows.length === 1 ? '' : 's'} configured.`;
   prizeTierSummary.classList.toggle('is-over-limit', mode === 'pool' && total > 100);
-  for (const row of rows) {
-    const remove = row.querySelector('[data-remove-tier]');
-    remove.disabled = rows.length === 1;
-  }
+  for (const row of rows) row.querySelector('[data-remove-tier]').disabled = rows.length === 1;
 }
 
-function addPrizeTier({ percentage = 10, item = 'Xanax', quantity = 1 } = {}) {
+function addPrizeTier({ percentage = 10, item = '', quantity = 1 } = {}) {
   if (prizeTierRows.children.length >= 50) return;
   const mode = createForm.elements.prizeMode.value;
   const row = document.createElement('div');
   row.className = 'prize-tier-row';
   if (mode === 'pool') {
     const label = document.createElement('label');
-    label.textContent = 'Allocation';
-    const select = makeSelect(percentageOptions, percentage, 'Prize percentage', '%');
-    select.dataset.prizePercent = '';
-    label.append(select);
+    label.textContent = 'Allocation (%)';
+    const input = makeTierInput('number', percentage, 'Prize percentage', {
+      min: '0.01', max: '100', step: '0.01', required: true, inputmode: 'decimal',
+    });
+    input.dataset.prizePercent = '';
+    label.append(input);
     row.append(label);
   } else {
     const itemLabel = document.createElement('label');
-    itemLabel.textContent = 'Prize item';
-    const itemSelect = makeSelect(prizeItems, item, 'Prize item');
-    itemSelect.dataset.prizeItem = '';
-    itemLabel.append(itemSelect);
+    itemLabel.textContent = 'Prize item name';
+    const itemInput = makeTierInput('text', item, 'Prize item name', {
+      maxlength: '100', placeholder: 'e.g. Xanax', required: true,
+    });
+    itemInput.dataset.prizeItem = '';
+    itemLabel.append(itemInput);
     const quantityLabel = document.createElement('label');
     quantityLabel.textContent = 'Quantity';
-    const quantitySelect = makeSelect(quantityOptions, quantity, 'Prize quantity');
-    quantitySelect.dataset.prizeQuantity = '';
-    quantityLabel.append(quantitySelect);
+    const quantityInput = makeTierInput('number', quantity, 'Prize quantity', {
+      min: '1', max: '1000000000', step: '1', required: true,
+    });
+    quantityInput.dataset.prizeQuantity = '';
+    quantityLabel.append(quantityInput);
     row.append(itemLabel, quantityLabel);
   }
   const remove = element('button', 'Remove');
   remove.type = 'button';
   remove.className = 'secondary remove-tier';
   remove.dataset.removeTier = '';
-  remove.addEventListener('click', () => {
-    row.remove();
-    renderPrizeTiers();
-  });
+  remove.addEventListener('click', () => { row.remove(); renderPrizeTiers(); });
   row.append(remove);
-  row.addEventListener('change', renderPrizeTiers);
+  row.addEventListener('input', renderPrizeTiers);
   prizeTierRows.append(row);
   renderPrizeTiers();
 }
