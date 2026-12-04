@@ -3,15 +3,29 @@
   "framework": null,
   "outputDirectory": "public",
   "functions": {
-    "api/**/*.mjs": { "includeFiles": "database/supabase-root-2021.pem" }
+    "api/**/*.mjs": {
+      "includeFiles": "database/supabase-root-2021.pem"
+    }
   },
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "Content-Security-Policy", "value": "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" },
-        { "key": "X-Content-Type-Options", "value": "nosniff" }
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        }
       ]
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/transfer-sync",
+      "schedule": "* * * * *"
     }
   ]
 }
