@@ -237,32 +237,49 @@ async function showCampaignDetails(draw, trigger) {
         : 'No received logs checked yet');
       if (data.sync.last_error) detailItem(overview, 'Latest sync warning', data.sync.last_error);
     }
-    if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost) {
+    if (campaign.entry_mode === 'transfer' && !data.isHost) {
       const enrollment = detailSection(root, 'Participation');
-      const isEnrolled = Boolean(data.enrolled);
-      const statusBadge = element('span', isEnrolled ? 'ENROLLED' : 'NOT ENROLLED');
-      statusBadge.className = 'enrollment-status ' + (isEnrolled ? 'is-enrolled' : 'is-not-enrolled');
-      const statusRow = element('div', '');
-      statusRow.className = 'enrollment-status-row';
-      statusRow.append(statusBadge);
-      statusRow.append(element('p', isEnrolled
-        ? 'Your player account is enrolled in this campaign.'
-        : 'Your player account has not enrolled in this campaign yet.'));
-      enrollment.append(statusRow);
-      const campaignOpen = campaign.drawn_at == null && campaign.cancelled_at == null &&
-        (campaign.closes_at == null || Number(campaign.closes_at) > Date.now());
-      if (isEnrolled) {
-        detailItem(enrollment, 'Next step', 'Send the required entry asset directly in Torn and include your unique campaign message code.');
-      } else if (campaignOpen) {
-        const enroll = element('button', 'Enroll in campaign');
-        enroll.className = 'primary enrollment-action';
-        enroll.onclick = () => act(enroll, async () => {
-          await request('/api/draws/' + encodeURIComponent(draw.id) + '/enroll', {});
-          await showCampaignDetails(draw, trigger);
-        });
-        enrollment.append(enroll);
+      if (!currentViewer) {
+        const prompt = element('p', 'Sign in with your Torn API key to check your enrollment and receive your unique transfer message code.');
+        enrollment.append(prompt);
+        const signIn = element('button', 'Sign in to enroll');
+        signIn.className = 'primary enrollment-action';
+        signIn.onclick = () => {
+          $('signin').hidden = false;
+          $('signin').scrollIntoView({ behavior: 'smooth', block: 'center' });
+          $('login')?.querySelector('input[name="key"]')?.focus({ preventScroll: true });
+        };
+        enrollment.append(signIn);
       } else {
-        enrollment.append(element('p', 'This campaign is no longer accepting enrollments.'));
+        const isEnrolled = Boolean(data.enrolled);
+        const statusBadge = element('span', isEnrolled ? 'ENROLLED' : 'NOT ENROLLED');
+        statusBadge.className = 'enrollment-status ' + (isEnrolled ? 'is-enrolled' : 'is-not-enrolled');
+        const statusRow = element('div', '');
+        statusRow.className = 'enrollment-status-row';
+        statusRow.append(statusBadge);
+        statusRow.append(element('p', isEnrolled
+          ? 'Your player account is enrolled in this campaign.'
+          : 'Your player account has not enrolled in this campaign yet.'));
+        enrollment.append(statusRow);
+        const campaignOpen = campaign.drawn_at == null && campaign.cancelled_at == null &&
+          (campaign.closes_at == null || Number(campaign.closes_at) > Date.now());
+        if (isEnrolled) {
+          if (!data.entryToken) {
+            enrollment.append(element('p', 'Your enrollment is confirmed, but the transfer code could not be loaded. Refresh the page or contact the host.'));
+          } else {
+            detailItem(enrollment, 'Next step', 'Send the required entry asset directly in Torn and include the transfer message code shown above.');
+          }
+        } else if (campaignOpen) {
+          const enroll = element('button', 'Enroll in campaign');
+          enroll.className = 'primary enrollment-action';
+          enroll.onclick = () => act(enroll, async () => {
+            await request('/api/draws/' + encodeURIComponent(draw.id) + '/enroll', {});
+            await showCampaignDetails(draw, trigger);
+          });
+          enrollment.append(enroll);
+        } else {
+          enrollment.append(element('p', 'This campaign is no longer accepting enrollments.'));
+        }
       }
     }
     if (data.isHost && campaign.entry_mode === 'transfer' && campaign.drawn_at === null && campaign.cancelled_at === null) {
