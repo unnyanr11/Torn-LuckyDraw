@@ -452,8 +452,10 @@ async function showCampaignDetails(draw, trigger) {
             if (!result.enrolled || typeof result.entryToken !== 'string' || !result.entryToken.trim()) {
               throw new Error('Enrollment was saved, but the campaign transfer code was not returned. Please reopen campaign details and try again.');
             }
-            showCampaignEntryToken(result.entryToken, campaign);
+            // Refresh the campaign dialog first. The token dialog must be opened last
+            // so it remains the topmost modal and cannot be covered by campaign details.
             await showCampaignDetails(draw, trigger);
+            showCampaignEntryToken(result.entryToken, campaign);
           });
           enrollment.append(enroll);
         } else {
