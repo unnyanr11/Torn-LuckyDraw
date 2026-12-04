@@ -61,7 +61,10 @@ function prizeSummary(draw) {
   const prizes = Array.isArray(draw.prizes) ? draw.prizes : [];
   if (!prizes.length) return 'Prize details not provided';
   if (draw.prize_mode === 'pool') {
-    return prizes.map((prize, index) => `Tier ${index + 1}: ${prize.percentage}% of the entry pool`).join(' · ');
+    const allocated = prizes.reduce((sum, prize) => sum + Number(prize.percentage || 0), 0);
+    const tiers = prizes.map((prize, index) => `Tier ${index + 1}: ${prize.percentage}% of the total entry pool`);
+    if (allocated < 100) tiers.push(`${Number((100 - allocated).toFixed(2))}% not allocated to a prize tier`);
+    return tiers.join(' · ');
   }
   return prizes.map((prize, index) => `Tier ${index + 1}: ${prize.quantity} × ${prize.item}`).join(' · ');
 }
@@ -114,10 +117,14 @@ function card(draw, viewer) {
     });
     node.append(enter);
   }
-  const details = element('button', 'Campaign details');
-  details.className = 'secondary';
+  const details = element('button', draw.entry_mode === 'transfer' ? 'View rewards & entry instructions' : 'View campaign details');
+  details.className = 'primary';
   details.onclick = () => showCampaignDetails(draw, details);
   node.append(details);
+  if (draw.entry_mode === 'transfer' && draw.entry_token) {
+    const token = detailItem(node, 'Torn transfer message code', draw.entry_token + ' — paste this exact code into the message when sending your entry item.');
+    token.classList.add('campaign-entry-code');
+  }
   const shareUrl = drawInvitationLink(location.href, draw.id);
   const share = element('div', '');
   share.className = 'share-link';
@@ -226,7 +233,21 @@ async function showCampaignDetails(draw, trigger) {
     if (campaign.reveal_at) detailItem(overview, 'Winner reveal', new Date(Number(campaign.reveal_at)).toLocaleString());
     if (campaign.cancellation_reason) detailItem(overview, 'Cancellation reason', campaign.cancellation_reason);
     if (data.entryToken) {
-      detailItem(overview, 'Transfer message token', data.entryToken + ' — include this exact token in every Torn transfer message');
+      const code = detailItem(overview, 'Your Torn transfer message code', data.entryToken);
+      const instruction = element('p', 'Copy this exact code into the message field when sending the required item in Torn. Transfers without this code cannot be matched to this campaign.');
+      code.append(instruction);
+      const copyCode = element('button', 'Copy entry code');
+      copyCode.className = 'secondary';
+      copyCode.type = 'button';
+      copyCode.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(data.entryToken);
+          copyCode.textContent = 'Copied!';
+        } catch {
+          status('Select and copy the entry code manually: ' + data.entryToken);
+        }
+      };
+      code.append(copyCode);
     }
     if (data.isHost && data.sync) {
       detailItem(overview, 'Log sync', data.sync.checked_through
