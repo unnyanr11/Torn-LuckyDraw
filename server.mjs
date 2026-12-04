@@ -67,7 +67,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   async function processDue(now = Date.now()) {
     await db.transaction(async tx => {
       const { rows: due } = await tx.query(
-        'SELECT id FROM torn_lucky_draw.campaigns WHERE entry_mode = 'free' AND drawn_at IS NULL AND closes_at <= $1 ORDER BY closes_at, id LIMIT 25 FOR UPDATE SKIP LOCKED',
+        \`SELECT id FROM torn_lucky_draw.campaigns WHERE entry_mode = 'free' AND drawn_at IS NULL AND closes_at <= $1 ORDER BY closes_at, id LIMIT 25 FOR UPDATE SKIP LOCKED\`,
         [now],
       );
       for (const { id } of due) {
