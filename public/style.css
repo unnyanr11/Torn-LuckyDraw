@@ -130,3 +130,6 @@ dialog form button { justify-self: start; }
   #ambient, button { transform: none !important; scale: none !important; }
   .surface::after, .light-edge { display: none; }
 }
+
+#report-title { color: var(--muted); margin-bottom: .65rem; }
+#report-status:not(:empty) { color: #d7ccff; margin-bottom: .65rem; }

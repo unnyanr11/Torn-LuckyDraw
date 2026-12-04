@@ -197,9 +197,28 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(201, { id });
       }
 
-      const match = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/enter$/.exec(pathname);
+      const match = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(enter|report)$/.exec(pathname);
       if (!match) throw new RequestError(404, 'Page not found.');
       const id = match[1];
+      if (match[2] === 'report') {
+        const details = typeof body.details === 'string' ? body.details.trim() : '';
+        if (details.length < 10 || details.length > 1000) {
+          throw new RequestError(400, 'Describe what happened in 10–1,000 characters.');
+        }
+        stage = 'draw_report';
+        const { rows: [campaign] } = await db.query(
+          'SELECT creator_id FROM torn_lucky_draw.campaigns WHERE id = $1', [id],
+        );
+        if (!campaign) throw new RequestError(404, 'Draw not found.');
+        if (String(campaign.creator_id) === String(viewer.id)) {
+          throw new RequestError(403, 'You cannot report your own draw.');
+        }
+        await db.query(
+          'INSERT INTO torn_lucky_draw.draw_reports (campaign_id, reporter_id, details) VALUES ($1, $2, $3) ON CONFLICT (campaign_id, reporter_id) DO NOTHING',
+          [id, viewer.id, details],
+        );
+        return send(200, { reported: true });
+      }
       await db.transaction(async tx => {
         const { rows: [draw] } = await tx.query(
           'SELECT closes_at, drawn_at, creator_id FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE', [id],
@@ -225,7 +244,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       if (['42P01', '42703', '3F000', '42501'].includes(code)) {
         return send(503, { error: 'Lucky Draw database setup is incomplete.', reference });
       }
-      if (['session_lookup', 'draw_list', 'login_rate_limit', 'account_registration', 'account_signin'].includes(stage)) {
+      if (['session_lookup', 'draw_list', 'login_rate_limit', 'account_registration', 'account_signin', 'draw_report'].includes(stage)) {
         return send(503, { error: 'Could not complete the request because the Lucky Draw database is unavailable.', reference });
       }
       return send(500, { error: 'Something went wrong. Try again.', reference });

@@ -65,5 +65,16 @@
       <button class="primary">Create draw <span aria-hidden="true">↗</span></button>
     </form>
   </dialog>
+  <dialog id="report-dialog" class="surface" aria-labelledby="report-heading">
+    <div class="dialog-head"><h2 id="report-heading">Report a draw</h2><button id="close-report" class="secondary" type="button">Close</button></div>
+    <p id="report-title"></p>
+    <p id="report-status" role="status"></p>
+    <form id="report-form">
+      <label>What happened?
+        <textarea name="details" minlength="10" maxlength="1000" required autofocus placeholder="Describe the issue. Keep API keys and passwords private."></textarea>
+      </label>
+      <button class="primary">Submit private report</button>
+    </form>
+  </dialog>
 </body>
 </html>

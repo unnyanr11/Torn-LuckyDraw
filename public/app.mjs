@@ -10,6 +10,8 @@ let currentCampaigns;
 let filter = 'all';
 const filters = [...document.querySelectorAll('[data-filter]')];
 const dialog = $('host');
+const reportDialog = $('report-dialog');
+let reportedDrawId;
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -65,6 +67,18 @@ function card(draw, viewer) {
   const link = element('a', 'Shareable draw link');
   link.href = drawInvitationLink(location.href, draw.id);
   node.append(link);
+  if (viewer && !draw.is_creator) {
+    const report = element('button', 'Report draw');
+    report.className = 'secondary';
+    report.onclick = () => {
+      reportedDrawId = draw.id;
+      $('report-title').textContent = draw.title;
+      $('report-status').textContent = '';
+      $('report-form').reset();
+      openDialog(reportDialog, report);
+    };
+    node.append(report);
+  }
   return node;
 }
 
@@ -113,6 +127,17 @@ $('open-create').onclick = event => {
   openDialog(dialog, event.currentTarget);
 };
 $('close-create').onclick = () => dialog.close();
+$('close-report').onclick = () => reportDialog.close();
+$('report-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const id = reportedDrawId;
+  void act(event.submitter, async () => {
+    await request('/api/draws/' + id + '/report', { details: form.elements.details.value.trim() });
+    if (reportedDrawId === id && reportDialog.open) reportDialog.close();
+    status('Your report is on file for review.');
+  }, message => { $('report-status').textContent = message; });
+};
 
 function showRegistration(registering) {
   const shown = registering ? $('register') : $('login');

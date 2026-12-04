@@ -25,6 +25,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/001_lucky_draw.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/002_draw_creators.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/003_player_accounts.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/004_draw_reports.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -72,6 +73,16 @@ test('free entries are durable across sessions and the scheduled result is publi
   const { id } = await created.json();
   assert.equal(drawInvitation(drawInvitationLink(origin, id)), id);
   const entry = '/api/draws/' + id + '/enter';
+  const report = '/api/draws/' + id + '/report';
+  const details = 'The host is asking players to send items.';
+  assert.equal((await post(report, { details })).status, 401);
+  assert.equal((await post(report, { details }, host)).status, 403);
+  assert.equal((await post(report, { details: 'Short' }, player)).status, 400);
+  assert.equal((await post(report, { details }, player)).status, 200);
+  assert.equal((await post(report, { details: 'A duplicate report.' }, player)).status, 200);
+  const { rows: reports } = await postgres.query('SELECT details FROM torn_lucky_draw.draw_reports');
+  assert.deepEqual(reports.map(row => row.details), [details]);
+
   assert.equal((await post(entry, {}, player, 'https://example.org')).status, 403);
   assert.equal((await post(entry, {}, host)).status, 403);
   assert.equal((await post(entry, {}, player)).status, 200);

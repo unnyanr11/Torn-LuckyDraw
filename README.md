@@ -25,3 +25,20 @@ Run `npm test` for integration checks with embedded PostgreSQL and a simulated T
 ## Deploy on Vercel
 
 Import the repository with the **Other** framework preset. Add the same production environment variables above in Vercel, including the current LuckyDraw connection string. Use the public site origin for `PUBLIC_ORIGIN` if the site uses a custom domain. Redeploy after changing variables. The static page loads independently, and a Node.js Function handles the API. On Vercel, draws are finalized when someone loads the draws list after the closing time.
+
+
+## Review reports
+
+Verified players can report a draw privately. A player can submit one report per draw. The draw creator cannot read reports through the app.
+
+Review reports in the LuckyDraw Supabase SQL Editor. Unreviewed reports are listed first.
+
+```sql
+SELECT r.campaign_id, c.title, c.creator_id, r.reporter_id,
+       r.details, r.created_at, r.reviewed_at
+FROM torn_lucky_draw.draw_reports r
+JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+ORDER BY r.reviewed_at NULLS FIRST, r.created_at DESC;
+```
+
+After reviewing, set `reviewed_at` to `now()` for that report's campaign and reporter IDs. A report is a flag for review. The app does not automatically remove a draw or take action in Torn.
