@@ -23,9 +23,14 @@
       <button id="open-create" class="primary" type="button" hidden>Create a draw <span aria-hidden="true">＋</span></button>
     </div>
     <p id="status" role="status"></p>
-    <section class="surface signin" aria-labelledby="signin-heading" id="signin">
+    <dialog id="signin-dialog" class="surface signin-dialog" aria-labelledby="signin-heading">
+      <div class="dialog-head">
+        <h2 id="signin-heading">Sign in with Torn</h2>
+        <button id="close-signin" class="secondary" type="button">Close</button>
+      </div>
+      <section class="signin" id="signin">
       <span class="light-edge" aria-hidden="true"></span>
-      <div><h2 id="signin-heading">Sign in with Torn</h2><p>Enter a draw or host your own.</p></div>
+      <div><p>Enter a draw or host your own.</p></div>
       <form id="login">
         <label>Torn API key <input name="key" type="password" minlength="16" maxlength="16" required autocomplete="off"></label>
         <button class="primary">Sign in <span aria-hidden="true">↗</span></button>
@@ -40,7 +45,8 @@
           <button id="show-login" class="secondary" type="button">Back to sign in</button>
         </div>
       </form>
-    </section>
+      </section>
+    </dialog>
     <section class="draw-section" aria-labelledby="draw-heading">
       <div class="draw-header">
         <h2 id="draw-heading">Browse draws</h2>
