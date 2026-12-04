@@ -1,4 +1,10 @@
+import { readFileSync } from 'node:fs';
+import tls from 'node:tls';
 import pg from 'pg';
+
+// Supabase's PostgreSQL CA is distributed separately from the public web CAs.
+// Source: https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt
+const supabaseRoot = readFileSync(new URL('./database/supabase-root-2021.pem', import.meta.url), 'utf8');
 
 export function connectPostgres(connectionString) {
   let url;
@@ -17,7 +23,7 @@ export function connectPostgres(connectionString) {
   }
   const pool = new pg.Pool({
     connectionString: url.href,
-    ssl: { rejectUnauthorized: true },
+    ssl: { ca: [...tls.getCACertificates('default'), supabaseRoot], rejectUnauthorized: true },
     max: 5,
     connectionTimeoutMillis: 5000,
     statement_timeout: 5000,

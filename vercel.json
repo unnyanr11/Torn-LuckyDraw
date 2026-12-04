@@ -2,6 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "outputDirectory": "public",
+  "functions": {
+    "api/**/*.mjs": { "includeFiles": "database/supabase-root-2021.pem" }
+  },
   "headers": [
     {
       "source": "/(.*)",
