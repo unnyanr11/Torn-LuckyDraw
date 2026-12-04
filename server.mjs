@@ -313,7 +313,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             )
           `, [
             id, title, description, viewer.id, audience, factionId, entryToken, entryItem,
-            entryItemId, quantity, prizeMode, cleanPrizes, depositMode, maximumDeposit,
+            entryItemId, quantity, prizeMode, JSON.stringify(cleanPrizes), depositMode, maximumDeposit,
             minimumEntries, daysAfterThreshold, revealDelayHours,
           ]);
           await tx.query(
