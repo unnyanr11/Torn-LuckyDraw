@@ -7,8 +7,20 @@ const status = message => { $('status').textContent = message; };
 let revision = 0;
 let currentViewer;
 let currentCampaigns;
-let filter = 'all';
+const viewStateKey = 'lucky-draw-view:' + location.pathname + location.search;
+let savedViewState = {};
+try { savedViewState = JSON.parse(sessionStorage.getItem(viewStateKey) || '{}'); } catch {}
+let filter = ['all', 'open', 'closed'].includes(savedViewState.filter) ? savedViewState.filter : 'all';
+let restoreScrollAfterFirstRender = Number.isFinite(savedViewState.scrollY);
 const filters = [...document.querySelectorAll('[data-filter]')];
+
+function saveViewState() {
+  try {
+    sessionStorage.setItem(viewStateKey, JSON.stringify({ filter, scrollY: window.scrollY }));
+  } catch {}
+}
+window.addEventListener('pagehide', saveViewState);
+window.addEventListener('scroll', saveViewState, { passive: true });
 const dialog = $('host');
 const reportDialog = $('report-dialog');
 const campaignDialog = $('campaign-dialog');
@@ -331,6 +343,12 @@ async function refresh() {
   currentViewer = viewer;
   currentCampaigns = campaigns;
   renderDraws();
+  if (restoreScrollAfterFirstRender) {
+    restoreScrollAfterFirstRender = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      window.scrollTo({ top: Math.max(0, Number(savedViewState.scrollY) || 0), behavior: 'instant' });
+    }));
+  }
 }
 
 function renderDraws() {
@@ -352,8 +370,10 @@ filters.forEach(button => button.addEventListener('click', () => {
   filter = button.dataset.filter;
   filters.forEach(option => option.setAttribute('aria-pressed', String(option === button)));
   moveIndicator($('indicator'), button);
+  saveViewState();
   renderDraws();
 }));
+filters.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
 function alignFilter() {
   moveIndicator($('indicator'), filters.find(button => button.dataset.filter === filter));
 }
