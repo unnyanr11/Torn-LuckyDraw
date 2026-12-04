@@ -1,10 +1,10 @@
 # Torn Lucky Draw
 
-A standalone free-entry adaptation of Torn Helper's Lucky Draw. One verified Torn player gets one entry per draw. Any verified player can create a draw and set its closing time. Creators can enter other draws. After closing, the server randomly selects and publishes one winner. A draw with zero entries closes without a winner.
+A standalone Torn Lucky Draw app supporting free-entry draws and token-verified received-transfer campaigns. It retains the existing dark glass UI and the original free-entry flow. Transfer campaigns use official Torn received logs, a unique message token, a one-player entry rule, audience eligibility, deposit limits, prize tiers, entry thresholds and delayed result reveal. The site records transfers; it never holds or sends players’ assets.
 
 ## Database
 
-The app uses the [LuckyDraw Supabase project](https://supabase.com/dashboard/project/qqbjuuxdktkbarcrzxjm). Apply the SQL files in `database/` in numeric order when setting up a new database. The creator migration leaves existing draws without a recorded creator. It stores campaigns, entries, sessions, and sign-in limits in a private schema. To register, players enter their Torn name, Torn ID, and API key. The server verifies that the name and ID match Torn’s API response and stores the verified identity. Returning players enter only an API key. Keys are discarded after verification. Players who previously signed in without registering must register once with the same Torn ID to keep their existing entries.
+The app uses the [LuckyDraw Supabase project](https://supabase.com/dashboard/project/qqbjuuxdktkbarcrzxjm). Apply the SQL files in `database/` in numeric order when setting up a new database, including `006_transfer_sync.sql` for verified transfer campaigns. The creator migration leaves existing draws without a recorded creator. It stores campaigns, entries, sessions, and sign-in limits in a private schema. To register, players enter their Torn name, Torn ID, and API key. The server verifies that the name and ID match Torn’s API response and stores the verified identity. Returning players enter only an API key. Keys are discarded after verification. Players who previously signed in without registering must register once with the same Torn ID to keep their existing entries. Transfer campaigns require a server-side encryption secret. Torn API keys are encrypted using AES-256-GCM before storage in `torn_lucky_draw.api_credentials`; they are never returned to the browser or stored in plaintext. After adding the secret, existing hosts must sign out and sign in again so their keys can be encrypted and saved.
 
 ## Run the app
 
@@ -14,11 +14,12 @@ Use Node.js 24 or later and run `npm ci`. In the Supabase dashboard, open **Conn
 | --- | --- |
 | `DRAW_DATABASE_URL` | LuckyDraw PostgreSQL connection string with its database password |
 | `PUBLIC_ORIGIN` | Public HTTPS origin. Defaults to `http://localhost:3000` for local use on the default port |
+| `LUCKY_DRAW_KEY_ENCRYPTION_SECRET` | Required for transfer campaigns. Generate a 32-byte key with `openssl rand -hex 32` and store it as a private hosting secret. Never commit it or share it. |
 | `PORT` | Server port, defaults to 3000 |
 
 Start with `npm start`. A long-running Node process checks for due draws and also processes them when the list is requested. Serve the production app through HTTPS.
 
-Entries are recorded on the site after Torn API-key sign-in. Players enter without sending items or currency. Prize delivery, if any, happens separately from the site.
+Free draws are entered on the site after Torn API-key sign-in. For a transfer campaign, the host's key must have access to Torn item data and received money/item logs. The host can use **Sync received transfers** on the campaign card to scan official receive logs; only messages containing the exact campaign token are considered. The current standalone sync action processes one log page per click. Transfers are matched to the selected entry asset and amount rule, duplicates and invalid transfers are placed in the host's refund queue, and qualifying transfers are counted. Audience restrictions that require a sender's own Torn profile or faction data remain pending until that player signs in with a valid key. All asset movement and refunds are manual in Torn; the app never transfers assets. Automatic background synchronization, sealed multi-winner finalization, host/participant management dashboards, and payout confirmation are still being developed.
 
 Run `npm test` for integration checks with embedded PostgreSQL and a simulated Torn API.
 
