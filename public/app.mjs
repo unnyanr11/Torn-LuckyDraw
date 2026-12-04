@@ -71,10 +71,7 @@ function prizeSummary(draw) {
   const prizes = Array.isArray(draw.prizes) ? draw.prizes : [];
   if (!prizes.length) return 'Prize details not provided';
   if (draw.prize_mode === 'pool') {
-    const allocated = prizes.reduce((sum, prize) => sum + Number(prize.percentage || 0), 0);
-    const tiers = prizes.map((prize, index) => `Tier ${index + 1}: ${prize.percentage}% of the total entry pool`);
-    if (allocated < 100) tiers.push(`${Number((100 - allocated).toFixed(2))}% not allocated to a prize tier`);
-    return tiers.join(' · ');
+    return prizes.map((prize, index) => `Tier ${index + 1}: ${prize.percentage}% of the total entry pool`).join(' · ');
   }
   return prizes.map((prize, index) => `Tier ${index + 1}: ${prize.quantity} × ${prize.item}`).join(' · ');
 }
@@ -105,13 +102,57 @@ function card(draw, viewer) {
   host.append(profile);
   node.append(host);
 
+  const state = draw.cancelled_at ? 'Cancelled'
+    : draw.drawn_at ? 'Finalized'
+      : draw.paused_at != null ? 'Paused'
+        : draw.closes_at && Number(draw.closes_at) <= Date.now() ? 'Closing'
+          : draw.entry_mode === 'transfer' && draw.threshold_reached_at ? 'Minimum reached' : 'Open';
+  const badge = element('span', state);
+  badge.className = 'campaign-state-badge state-' + state.toLowerCase().replaceAll(' ', '-');
+  node.append(badge);
+
+  if (draw.entry_mode === 'transfer') {
+    const total = Number(draw.verified_entries || 0);
+    const required = Math.max(1, Number(draw.minimum_entries || 1));
+    const percent = Math.min(100, total / required * 100);
+    const progress = element('div', '');
+    progress.className = 'campaign-progress';
+    const meta = element('div', '');
+    meta.className = 'campaign-progress-meta';
+    meta.append(element('strong', `${total} / ${required} verified entries`));
+    meta.append(element('span', `${Math.round(percent)}%`));
+    const track = element('div', '');
+    track.className = 'campaign-progress-track';
+    const fill = element('span', '');
+    fill.style.width = percent + '%';
+    track.append(fill);
+    progress.append(meta, track);
+    node.append(progress);
+  }
+
+  const actions = element('div', '');
+  actions.className = 'draw-card-actions';
+  if (viewer) {
+    const favorite = element('button', draw.is_favorite ? '★ Saved' : '☆ Save');
+    favorite.type = 'button';
+    favorite.className = 'secondary favorite-toggle';
+    favorite.setAttribute('aria-pressed', String(Boolean(draw.is_favorite)));
+    favorite.onclick = () => act(favorite, async () => {
+      const result = await request('/api/draws/' + encodeURIComponent(draw.id) + '/favorite', { favorite: !draw.is_favorite });
+      draw.is_favorite = result.favorite;
+      favorite.textContent = result.favorite ? '★ Saved' : '☆ Save';
+      favorite.setAttribute('aria-pressed', String(result.favorite));
+    });
+    actions.append(favorite);
+  }
   const details = element('button', 'Campaign details');
   details.type = 'button';
   details.className = 'primary campaign-details-link';
   details.addEventListener('click', () => {
     window.location.assign('/campaign?id=' + encodeURIComponent(draw.id));
   });
-  node.append(details);
+  actions.append(details);
+  node.append(actions);
   return node;
 }
 
