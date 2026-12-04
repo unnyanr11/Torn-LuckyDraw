@@ -17,6 +17,8 @@ Use Node.js 24 or later and run `npm ci`. In the Supabase dashboard, open **Conn
 | `LUCKY_DRAW_KEY_ENCRYPTION_SECRET` | Required for transfer campaigns. Generate a 32-byte key with `openssl rand -hex 32` and store it as a private hosting secret. Never commit it or share it. |
 | `LUCKY_DRAW_ADMIN_IDS` | Optional comma-separated Torn player IDs allowed to use the audited winner-replacement action during the final 24 hours before reveal. Keep this list restricted. |
 | `CRON_SECRET` | Required for the Vercel once-per-minute transfer-sync cron endpoint. Set a long random secret and keep it private. |
+
+**Scheduling note:** the Vercel configuration requests an every-minute cron. Vercel Hobby supports only daily Cron Jobs; per-minute Cron Jobs require Pro or Enterprise. On a Hobby deployment, this schedule must be changed or run by an external scheduler. Self-hosted Node runs the in-process worker every minute. [Vercel plan limits](https://vercel.com/docs/limits).
 | `PORT` | Server port, defaults to 3000 |
 
 Start with `npm start`. A long-running Node process checks for due draws and also processes them when the list is requested. Serve the production app through HTTPS.
