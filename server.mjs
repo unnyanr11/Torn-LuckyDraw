@@ -358,7 +358,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
 
       if (!viewer) throw new RequestError(401, 'Sign in with your Torn API key first.');
 
-      const favoriteMatch = /^\\/api\\/draws\\/([a-f0-9-]{36})\\/favorite$/.exec(pathname);
+      const favoriteMatch = /^\/api\/draws\\/([a-f0-9-]{36})\\/favorite$/.exec(pathname);
       if (favoriteMatch) {
         const favorite = body.favorite === true;
         const { rows: [campaign] } = await db.query('SELECT id FROM torn_lucky_draw.campaigns WHERE id = $1', [favoriteMatch[1]]);
@@ -374,7 +374,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { favorite });
       }
 
-      const pauseMatch = /^\\/api\\/draws\\/([a-f0-9-]{36})\\/(pause|resume)$/.exec(pathname);
+      const pauseMatch = /^\/api\/draws\\/([a-f0-9-]{36})\\/(pause|resume)$/.exec(pathname);
       if (pauseMatch) {
         const campaignId = pauseMatch[1];
         const action = pauseMatch[2];
@@ -407,7 +407,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { paused: action === 'pause' });
       }
 
-      const notificationReadMatch = /^\\/api\\/notifications\\/([a-f0-9-]{36})\\/read$/.exec(pathname);
+      const notificationReadMatch = /^\/api\/notifications\\/([a-f0-9-]{36})\\/read$/.exec(pathname);
       if (notificationReadMatch) {
         await db.query('UPDATE torn_lucky_draw.notifications SET read_at = $3 WHERE id = $1 AND player_id = $2 AND read_at IS NULL',
           [notificationReadMatch[1], viewer.id, now]);
