@@ -278,6 +278,21 @@ async function showCampaignDetails(draw, trigger) {
         } else if (winner.received_at) {
           item.append(element('p', 'Winner confirmed receipt.'));
         }
+        if (data.isHost && campaign.reveal_at && Number(campaign.reveal_at) <= Date.now()) {
+          const correct = element('button', 'Correct display name');
+          correct.className = 'secondary';
+          correct.onclick = () => {
+            const name = window.prompt('Correct winner display name (player ID remains unchanged):', winner.player_name);
+            if (name === null) return;
+            const reason = window.prompt('Reason for the display-name correction:');
+            if (reason === null) return;
+            void act(correct, async () => {
+              await request('/api/draws/' + draw.id + '/winners/' + winner.prize_rank + '/name', { name, reason });
+              await showCampaignDetails(draw, trigger);
+            });
+          };
+          item.append(correct);
+        }
         if (data.isAdmin && campaign.reveal_at && Date.now() >= Number(campaign.reveal_at) - 86400000 && Date.now() < Number(campaign.reveal_at)) {
           const replace = element('button', 'Replace winner (admin)');
           replace.className = 'secondary';
