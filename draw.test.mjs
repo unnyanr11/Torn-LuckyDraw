@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test } from 'node:test';
+import { createApp, verifyTornIdentity } from './server.mjs';
+import { drawInvitation, drawInvitationLink } from './public/draw-invitation.mjs';
+
+test('Torn identity verification checks the player against the key owner', async () => {
+  const key = 'abcd1234abcd1234';
+  const fakeTorn = owner => async (url, { headers }) => {
+    assert.equal(headers.Authorization, 'ApiKey ' + key);
+    return Response.json(url.endsWith('/user/basic')
+      ? { profile: { id: 7, name: 'Player' } }
+      : { info: { user: { id: owner }, access: { type: 'Minimal Access' } } });
+  };
+  assert.deepEqual(await verifyTornIdentity(key, fakeTorn(7)), { id: 7, name: 'Player' });
+  await assert.rejects(verifyTornIdentity(key, fakeTorn(8)), { status: 401 });
+});
+
+test('free entries are durable across sessions and the scheduled result is public', async t => {
+  const origin = 'http://localhost';
+  const server = createApp({
+    database: ':memory:', origin, hostId: 1,
+    verify: async key => ({ id: Number(key), name: 'Player ' + key }),
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const post = (path, body, cookie = '', requestOrigin = origin) => fetch(base + path, {
+    method: 'POST',
+    headers: { origin: requestOrigin, cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const login = async key => {
+    const response = await post('/api/login', { key });
+    assert.equal(response.status, 200);
+    return response.headers.get('set-cookie').split(';')[0];
+  };
+
+  const host = await login('1');
+  const player = await login('2');
+  const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
+  assert.equal((await post('/api/draws', draw, player)).status, 403);
+  const created = await post('/api/draws', draw, host);
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  assert.equal(drawInvitation(drawInvitationLink(origin, id)), id);
+  const entry = '/api/draws/' + id + '/enter';
+  assert.equal((await post(entry, {}, player, 'https://example.org')).status, 403);
+  assert.equal((await post(entry, {}, host)).status, 403);
+  assert.equal((await post(entry, {}, player)).status, 200);
+  assert.equal((await post(entry, {}, await login('2'))).status, 200);
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, draw.closesAt - Date.now()) + 50));
+  assert.equal((await post(entry, {}, await login('3'))).status, 409);
+  const results = async () => (await fetch(base + '/api/draws').then(r => r.json())).campaigns[0];
+  const winner = await results();
+  assert.equal(winner.entry_count, 1);
+  assert.equal(winner.winner_id, 2);
+  assert.deepEqual(await results(), winner);
+});

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Torn Lucky Draw</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.mjs"></script>
+<main>
+  <header><h1>Torn Lucky Draw</h1><p>Free entry. One chance per verified Torn player.</p></header>
+  <p id="status" role="status"></p>
+  <section aria-label="Account">
+    <form id="login">
+      <label>Torn API key <input name="key" type="password" minlength="16" maxlength="16" required autocomplete="off"></label>
+      <button>Sign in</button>
+    </form>
+    <div id="account" hidden><p id="player"></p><button id="logout">Sign out</button></div>
+  </section>
+  <section id="host" hidden>
+    <h2>Create a draw</h2>
+    <form id="create">
+      <label>Title <input name="title" maxlength="100" required></label>
+      <label>Details <textarea name="description" maxlength="500"></textarea></label>
+      <label>Closes at (your local time) <input name="closes" type="datetime-local" required></label>
+      <button>Create draw</button>
+    </form>
+  </section>
+  <h2>Draws</h2>
+  <div id="draws"></div>
+</main>
+</html>
