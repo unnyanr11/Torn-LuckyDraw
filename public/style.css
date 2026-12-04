@@ -185,3 +185,5 @@ dialog form button { justify-self: start; }
   min-height: 38px;
   padding: .45rem .8rem;
 }
+
+.detail-item p { overflow-wrap: anywhere; white-space: pre-wrap; }
