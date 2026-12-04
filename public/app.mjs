@@ -150,6 +150,42 @@ function displayDate(value) {
   return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString();
 }
 
+function showCampaignEntryToken(token, campaign) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'entry-token-dialog';
+  const panel = element('div', '');
+  panel.className = 'entry-token-dialog-panel';
+  const heading = element('h2', 'You’re enrolled!');
+  const message = element('p', `Use this campaign code when sending your entry item for “${campaign.title}”. The code is shared by every participant in this campaign.`);
+  const code = element('code', token);
+  code.className = 'campaign-entry-token';
+  const actions = element('div', '');
+  actions.className = 'campaign-entry-token-row';
+  const copy = element('button', 'Copy code');
+  copy.className = 'primary';
+  copy.type = 'button';
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(token);
+      copy.textContent = 'Copied!';
+    } catch {
+      code.classList.add('campaign-entry-token-selectable');
+      copy.textContent = 'Select code to copy';
+    }
+  };
+  const close = element('button', 'Continue');
+  close.className = 'secondary';
+  close.type = 'button';
+  close.onclick = () => dialog.close();
+  actions.append(copy, close);
+  panel.append(heading, message, code, actions,
+    element('p', 'Paste this exact code into the Torn transfer message field.'));
+  dialog.append(panel);
+  document.body.append(dialog);
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  dialog.showModal();
+}
+
 async function showCampaignDetails(draw, trigger) {
   const root = $('campaign-details-content');
   root.replaceChildren(element('p', 'Loading campaign details…'));
@@ -271,8 +307,9 @@ async function showCampaignDetails(draw, trigger) {
           const enroll = element('button', 'Enroll in campaign');
           enroll.className = 'primary enrollment-action';
           enroll.onclick = () => act(enroll, async () => {
-            await request('/api/draws/' + encodeURIComponent(draw.id) + '/enroll', {});
+            const result = await request('/api/draws/' + encodeURIComponent(draw.id) + '/enroll', {});
             await showCampaignDetails(draw, trigger);
+            if (result.entryToken) showCampaignEntryToken(result.entryToken, campaign);
           });
           enrollment.append(enroll);
         } else {
