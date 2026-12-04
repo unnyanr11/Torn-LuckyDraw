@@ -19,6 +19,7 @@ test('transfer classifier accepts the configured item and enforces one entry per
     { state: 'counted', reason: 'Verified received transfer.', tickets: 1, quantity: 4, level: null, factionId: null },
   );
   assert.equal(classifyReceivedTransfer({ campaign, receipt, entryItemId: 206, alreadyEntered: true }).state, 'refund');
+  assert.equal(classifyReceivedTransfer({ campaign, receipt, entryItemId: 206, enrolled: false }).state, 'refund');
 });
 
 test('transfer classifier rejects wrong assets, amount and sender', () => {
