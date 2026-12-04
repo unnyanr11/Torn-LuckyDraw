@@ -101,8 +101,9 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
       level: eligibility.level ?? null,
       factionId: eligibility.factionId ?? null,
     });
-    const state = eligibility.waiting ? 'awaiting_eligibility' : decision.state;
-    const reason = eligibility.waiting ? 'Player must sign in with a valid Torn key to verify campaign eligibility.' : decision.reason;
+    const needsEligibility = decision.state === 'pending' && eligibility.waiting;
+    const state = needsEligibility ? 'awaiting_eligibility' : decision.state;
+    const reason = needsEligibility ? 'Player must sign in with a valid Torn key to verify campaign eligibility.' : decision.reason;
     await db.transaction(async tx => {
       const { rows: [locked] } = await tx.query(
         'SELECT state FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND log_id = $2 FOR UPDATE',
