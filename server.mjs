@@ -63,6 +63,7 @@ export async function verifyTornIdentity(key, fetcher = fetch) {
 export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false, credentialSecret = process.env.LUCKY_DRAW_KEY_ENCRYPTION_SECRET, torn = tornGet }) {
   const assets = serveAssets ? loadAssets() : new Map();
   const cookie = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
+  const adminIds = new Set(String(process.env.LUCKY_DRAW_ADMIN_IDS ?? '').split(',').map(value => value.trim()).filter(value => /^\\d+$/.test(value)));
 
   async function processDue(now = Date.now()) {
     await db.transaction(async tx => {
@@ -178,6 +179,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         campaign.verified_entries = stats.verified_entries;
         campaign.pending_entries = stats.pending_entries;
         const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
+        const isAdmin = Boolean(viewer && adminIds.has(String(viewer.id)));
         const enrollment = viewer && campaign.entry_mode === 'transfer'
           ? (await db.query(
             'SELECT 1 FROM torn_lucky_draw.enrollments WHERE campaign_id = $1 AND player_id = $2',
@@ -193,10 +195,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         }
         const submissions = viewer
           ? await db.query(
-            isHost
+            isHost || isAdmin
               ? 'SELECT id, player_id, player_name, quantity, tickets, status, review_note, created_at, verified_level, verified_faction_id FROM torn_lucky_draw.submissions WHERE campaign_id = $1 ORDER BY created_at, id'
               : 'SELECT id, player_id, player_name, quantity, tickets, status, created_at FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 ORDER BY created_at, id',
-            isHost ? [campaign.id] : [campaign.id, viewer.id],
+            isHost || isAdmin ? [campaign.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
         const receipts = viewer
@@ -223,7 +225,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
           : null;
         return send(200, {
-          campaign: publicCampaign, isHost, enrolled: Boolean(enrollment),
+          campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(enrollment),
           entryToken: campaign.entry_token,
           submissions: submissions.rows, receipts: receipts.rows,
           refunds: refunds.rows, winners: winners.rows, sync,
