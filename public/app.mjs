@@ -421,6 +421,106 @@ $('logout').onclick = event => act(event.currentTarget, async () => {
 });
 
 const createForm = $('create');
+
+const prizeTierRows = $('prize-tier-rows');
+const prizeTierSummary = $('prize-tier-summary');
+const prizeItems = [
+  'Xanax', 'Donator Pack', 'Drug Pack', 'Energy Drink', 'Feathery Hotel Coupon',
+  'Erotic DVD', 'Lottery Voucher', 'Mysterious Voucher', 'Casino Pass',
+  'Box of Chocolate', 'Bottle of Beer', 'Bottle of Champagne', 'Bottle of Wine',
+  'Six-Pack of Alcohol', 'Small First Aid Kit', 'First Aid Kit', 'Morphine',
+  'Neumune Tablet', 'Empty Blood Bag', 'Blood Bag', 'Parachute', 'Can of Red Cow',
+  'Can of Munster', 'Can of Santa Sho', 'Can of X-MASS', 'Can of Rockstar',
+  'Can of Tourine Elite', 'Can of Goose Juice', 'Can of Damp Valley',
+  'Can of Crocozade', 'Can of Taurine Elite'
+];
+const percentageOptions = Array.from({ length: 100 }, (_, index) => index + 1);
+const quantityOptions = Array.from({ length: 100 }, (_, index) => index + 1);
+
+function makeSelect(values, selected, label, suffix = '') {
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', label);
+  for (const value of values) {
+    const option = document.createElement('option');
+    option.value = String(value);
+    option.textContent = suffix ? value + suffix : String(value);
+    option.selected = String(value) === String(selected);
+    select.append(option);
+  }
+  return select;
+}
+
+function renderPrizeTiers() {
+  const mode = createForm.elements.prizeMode.value;
+  const rows = [...prizeTierRows.children];
+  const total = rows.reduce((sum, row) => sum + (mode === 'pool'
+    ? Number(row.querySelector('[data-prize-percent]').value)
+    : 0), 0);
+  prizeTierSummary.textContent = mode === 'pool'
+    ? `Allocated: ${total}% · Remaining: ${Math.max(0, 100 - total)}%`
+    : `${rows.length} fixed prize tier${rows.length === 1 ? '' : 's'} selected.`;
+  prizeTierSummary.classList.toggle('is-over-limit', mode === 'pool' && total > 100);
+  for (const row of rows) {
+    const remove = row.querySelector('[data-remove-tier]');
+    remove.disabled = rows.length === 1;
+  }
+}
+
+function addPrizeTier({ percentage = 10, item = 'Xanax', quantity = 1 } = {}) {
+  if (prizeTierRows.children.length >= 50) return;
+  const mode = createForm.elements.prizeMode.value;
+  const row = document.createElement('div');
+  row.className = 'prize-tier-row';
+  if (mode === 'pool') {
+    const label = document.createElement('label');
+    label.textContent = 'Allocation';
+    const select = makeSelect(percentageOptions, percentage, 'Prize percentage', '%');
+    select.dataset.prizePercent = '';
+    label.append(select);
+    row.append(label);
+  } else {
+    const itemLabel = document.createElement('label');
+    itemLabel.textContent = 'Prize item';
+    const itemSelect = makeSelect(prizeItems, item, 'Prize item');
+    itemSelect.dataset.prizeItem = '';
+    itemLabel.append(itemSelect);
+    const quantityLabel = document.createElement('label');
+    quantityLabel.textContent = 'Quantity';
+    const quantitySelect = makeSelect(quantityOptions, quantity, 'Prize quantity');
+    quantitySelect.dataset.prizeQuantity = '';
+    quantityLabel.append(quantitySelect);
+    row.append(itemLabel, quantityLabel);
+  }
+  const remove = element('button', 'Remove');
+  remove.type = 'button';
+  remove.className = 'secondary remove-tier';
+  remove.dataset.removeTier = '';
+  remove.addEventListener('click', () => {
+    row.remove();
+    renderPrizeTiers();
+  });
+  row.append(remove);
+  row.addEventListener('change', renderPrizeTiers);
+  prizeTierRows.append(row);
+  renderPrizeTiers();
+}
+
+function resetPrizeTiers() {
+  prizeTierRows.replaceChildren();
+  if (createForm.elements.prizeMode.value === 'pool') {
+    addPrizeTier({ percentage: 45 });
+    addPrizeTier({ percentage: 20 });
+    addPrizeTier({ percentage: 10 });
+  } else {
+    addPrizeTier({ item: 'Xanax', quantity: 1 });
+    addPrizeTier({ item: 'Donator Pack', quantity: 1 });
+  }
+}
+
+$('add-prize-tier').addEventListener('click', () => addPrizeTier());
+createForm.elements.prizeMode.addEventListener('change', resetPrizeTiers);
+resetPrizeTiers();
+
 const transferOptions = $('transfer-options');
 const updateCreateMode = () => {
   const transfer = createForm.elements.entryMode.value === 'transfer';
@@ -478,6 +578,7 @@ $('create').onsubmit = event => {
     }
     const created = await request('/api/draws', body);
     form.reset();
+    resetPrizeTiers();
     updateCreateMode();
     dialog.close();
     status(created.entryToken
