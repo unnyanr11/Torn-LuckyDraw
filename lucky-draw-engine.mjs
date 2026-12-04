@@ -34,7 +34,7 @@ export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null
   return { state: 'counted', reason: 'Verified received transfer.', tickets: 1, quantity: amount, level, factionId };
 }
 
-export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity) {
+export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity, entryItem = 'Cash') {
   const remaining = [...players];
   const winners = [];
   for (let i = 0; i < prizes.length && remaining.length; i++) {
@@ -46,7 +46,7 @@ export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity) {
       player_id: player.player_id,
       player_name: player.player_name,
       original_player_name: player.player_name,
-      prize_item: prizeMode === 'pool' ? 'Cash' : prize.item,
+      prize_item: prizeMode === 'pool' ? entryItem : prize.item,
       quantity: prizeMode === 'pool'
         ? Math.floor(Number(poolQuantity) * Number(prize.percentage) / 100)
         : Number(prize.quantity),
