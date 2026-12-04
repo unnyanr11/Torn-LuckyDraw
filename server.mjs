@@ -137,6 +137,16 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         [tokenHash, now],
       )).rows[0] ?? null : null;
 
+      if (req.method === 'GET' && pathname === '/api/cron/transfer-sync') {
+        const secret = process.env.CRON_SECRET;
+        if (!secret || req.headers.authorization !== 'Bearer ' + secret) {
+          throw new RequestError(401, 'Unauthorized scheduled task.');
+        }
+        stage = 'transfer_cron';
+        await processTransferCampaigns(now);
+        return send(200, { processed: true });
+      }
+
       if (req.method === 'GET' && pathname === '/api/draws') {
         stage = 'draw_list';
         await processDue(now);
