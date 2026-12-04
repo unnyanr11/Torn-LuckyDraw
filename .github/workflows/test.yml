@@ -6,6 +6,7 @@ on:
       - main
       - feature/full-lucky-draw-parity
       - feature/transfer-campaign-engine
+      - feature/automatic-transfer-sync-share-link
   pull_request:
     branches:
       - main
