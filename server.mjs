@@ -168,6 +168,15 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           [detailsMatch[1]],
         );
         if (!campaign) throw new RequestError(404, 'Draw not found.');
+        const { rows: [stats] } = await db.query(`
+          SELECT
+            (SELECT count(*) FROM torn_lucky_draw.entries WHERE campaign_id = $1)::integer AS entry_count,
+            (SELECT count(*) FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved')::integer AS verified_entries,
+            (SELECT count(*) FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state = 'awaiting_eligibility')::integer AS pending_entries
+        `, [campaign.id]);
+        campaign.entry_count = stats.entry_count;
+        campaign.verified_entries = stats.verified_entries;
+        campaign.pending_entries = stats.pending_entries;
         const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
         const revealed = campaign.entry_mode !== 'transfer' || (campaign.reveal_at != null && Number(campaign.reveal_at) <= now);
         const publicCampaign = { ...campaign };
