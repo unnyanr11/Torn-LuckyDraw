@@ -436,3 +436,23 @@ dialog form button { justify-self: start; }
 @media (max-width: 560px) {
   .signin-dialog { padding: 1rem; }
 }
+
+
+.entry-token-dialog {
+  width: min(92vw, 520px);
+  max-width: 520px;
+  padding: 0;
+  border: 1px solid #36b78380;
+  border-radius: 18px;
+  color: inherit;
+  background: #141820;
+  box-shadow: 0 28px 90px #000c;
+}
+.entry-token-dialog::backdrop {
+  background: #05060bdc;
+  backdrop-filter: blur(7px);
+}
+.entry-token-dialog-panel { display: grid; gap: 1rem; padding: 1.5rem; }
+.entry-token-dialog-panel h2 { margin: 0; color: #a5f3c7; }
+.entry-token-dialog-panel p { margin: 0; color: #c5cbd3; line-height: 1.55; }
+.entry-token-dialog-panel .campaign-entry-token { width: fit-content; max-width: 100%; }
