@@ -16,6 +16,7 @@ Use Node.js 24 or later and run `npm ci`. In the Supabase dashboard, open **Conn
 | `PUBLIC_ORIGIN` | Public HTTPS origin. Defaults to `http://localhost:3000` for local use on the default port |
 | `LUCKY_DRAW_KEY_ENCRYPTION_SECRET` | Required for transfer campaigns. Generate a 32-byte key with `openssl rand -hex 32` and store it as a private hosting secret. Never commit it or share it. |
 | `LUCKY_DRAW_ADMIN_IDS` | Optional comma-separated Torn player IDs allowed to use the audited winner-replacement action during the final 24 hours before reveal. Keep this list restricted. |
+| `CRON_SECRET` | Required for the Vercel once-per-minute transfer-sync cron endpoint. Set a long random secret and keep it private. |
 | `PORT` | Server port, defaults to 3000 |
 
 Start with `npm start`. A long-running Node process checks for due draws and also processes them when the list is requested. Serve the production app through HTTPS.
