@@ -82,6 +82,10 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
   let counted = 0;
   let refunds = 0;
   let waiting = 0;
+  const { rows: pauseWindows } = await db.query(
+    'SELECT paused_at, resumed_at FROM torn_lucky_draw.campaign_pauses WHERE campaign_id = $1',
+    [campaign.id],
+  );
   for (const receipt of rows) {
     const { rows: [existing] } = await db.query(
       'SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status <> $3 LIMIT 1',
@@ -105,6 +109,9 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
       enrolled: Boolean(enrollment),
       level: eligibility.level ?? null,
       factionId: eligibility.factionId ?? null,
+      pausedAtReceipt: pauseWindows.some(window =>
+        Number(receipt.received_at) >= Number(window.paused_at) &&
+        (window.resumed_at == null || Number(receipt.received_at) < Number(window.resumed_at))),
     });
     const needsEligibility = decision.state === 'pending' && eligibility.waiting;
     const state = needsEligibility ? 'awaiting_eligibility' : decision.state;
