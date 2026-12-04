@@ -224,7 +224,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           : null;
         return send(200, {
           campaign: publicCampaign, isHost, enrolled: Boolean(enrollment),
-          entryToken: isHost ? campaign.entry_token : undefined,
+          entryToken: campaign.entry_token,
           submissions: submissions.rows, receipts: receipts.rows,
           refunds: refunds.rows, winners: winners.rows, sync,
         });
