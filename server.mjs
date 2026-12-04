@@ -685,7 +685,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       const code = [error?.code, error?.cause?.code].find(value =>
         typeof value === 'string' && /^[A-Z0-9_]{2,40}$/.test(value),
       ) ?? 'UNKNOWN';
-      console.error('Lucky Draw request failed', { reference, stage, code });
+      console.error('Lucky Draw request failed', { reference, stage, code, message: error?.message });
       if (res.headersSent) return;
       if (['42P01', '42703', '3F000', '42501'].includes(code)) {
         return send(503, { error: 'Lucky Draw database setup is incomplete.', reference });
