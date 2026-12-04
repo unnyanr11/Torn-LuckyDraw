@@ -394,3 +394,45 @@ dialog form button { justify-self: start; }
   .campaign-entry-token-row { align-items: stretch; flex-direction: column; }
   .campaign-entry-token-row button { align-self: flex-start; }
 }
+
+
+/* Reuse the existing Torn sign-in/register forms in a focused modal. */
+.signin-dialog {
+  width: min(92vw, 520px);
+  max-width: 520px;
+  max-height: min(88vh, 760px);
+  padding: 1.25rem;
+  border: 1px solid #a994ff55;
+  border-radius: 18px;
+  color: inherit;
+  background:
+    radial-gradient(ellipse at 100% 0%, #51427a28, transparent 55%),
+    #14151d;
+  box-shadow: 0 28px 90px #000b;
+}
+.signin-dialog::backdrop {
+  background: #05060bd9;
+  backdrop-filter: blur(7px);
+}
+.signin-dialog .dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.signin-dialog .dialog-head h2 { margin: 0; }
+.signin-dialog .signin {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.signin-dialog .signin > .light-edge { display: none; }
+.signin-dialog .signin > div p { margin: 0 0 1rem; color: #b8b8c7; }
+.signin-dialog form { display: grid; gap: .9rem; }
+.signin-dialog form[hidden] { display: none !important; }
+@media (max-width: 560px) {
+  .signin-dialog { padding: 1rem; }
+}
