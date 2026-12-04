@@ -76,8 +76,8 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
   const { rows } = await db.query(
     `SELECT * FROM torn_lucky_draw.receipts
       WHERE campaign_id = $1 AND state IN ('pending', 'awaiting_eligibility')
-      ORDER BY received_at, log_id LIMIT 500`,
-    [campaign.id],
+      ORDER BY received_at, log_id LIMIT $2`,
+    [campaign.id, campaign.audience === 'all' ? 100 : 10],
   );
   let counted = 0;
   let refunds = 0;
