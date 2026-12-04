@@ -11,6 +11,7 @@ let filter = 'all';
 const filters = [...document.querySelectorAll('[data-filter]')];
 const dialog = $('host');
 const reportDialog = $('report-dialog');
+const campaignDialog = $('campaign-dialog');
 let reportedDrawId;
 
 async function request(path, body) {
@@ -50,6 +51,7 @@ function card(draw, viewer) {
   if (draw.entry_mode === 'transfer') {
     const verified = Number(draw.verified_entries ?? 0);
     node.append(element('p', `${verified} / ${draw.minimum_entries} verified entries · ${draw.quantity_per_ticket} ${draw.entry_item} per entry`));
+    if (Number(draw.pending_entries ?? 0) > 0) node.append(element('p', `${draw.pending_entries} transfers awaiting eligibility`));
     node.append(element('p', draw.closes_at
       ? 'Entries close ' + new Date(draw.closes_at).toLocaleString()
       : 'Waiting for the minimum verified entries.'));
@@ -60,7 +62,7 @@ function card(draw, viewer) {
     const result = element('p', 'Campaign cancelled.');
     result.className = 'result';
     node.append(result);
-  } else if (draw.drawn_at !== null && draw.entry_mode === 'transfer' && draw.reveal_at && Date.parse(draw.reveal_at) > Date.now()) {
+  } else if (draw.drawn_at !== null && draw.entry_mode === 'transfer' && draw.reveal_at && Number(draw.reveal_at) > Date.now()) {
     const result = element('p', 'Winners sealed · Results reveal ' + new Date(draw.reveal_at).toLocaleString());
     result.className = 'result';
     node.append(result);
@@ -80,6 +82,23 @@ function card(draw, viewer) {
     });
     node.append(enter);
   }
+  if (draw.entry_mode === 'transfer' && viewer && draw.is_creator && draw.drawn_at === null && draw.cancelled_at === null) {
+    const sync = element('button', 'Sync received transfers');
+    sync.className = 'secondary';
+    sync.onclick = () => act(sync, async () => {
+      const result = await request('/api/draws/' + draw.id + '/sync', {});
+      const summary = result.idle
+        ? 'No new received logs to sync.'
+        : `Sync checked ${result.matched ?? 0} matching transfers: ${result.counted ?? 0} counted, ${result.refunds ?? 0} flagged for refund, ${result.waiting ?? 0} awaiting eligibility.`;
+      status(summary);
+      await refresh();
+    });
+    node.append(sync);
+  }
+  const details = element('button', 'Campaign details');
+  details.className = 'secondary';
+  details.onclick = () => showCampaignDetails(draw, details);
+  node.append(details);
   const link = element('a', 'Shareable draw link');
   link.href = drawInvitationLink(location.href, draw.id);
   node.append(link);
@@ -96,6 +115,209 @@ function card(draw, viewer) {
     node.append(report);
   }
   return node;
+}
+
+function detailSection(root, heading, description = '') {
+  const section = element('section', '');
+  section.className = 'detail-section';
+  section.append(element('h3', heading));
+  if (description) section.append(element('p', description));
+  root.append(section);
+  return section;
+}
+
+function detailItem(root, title, description = '') {
+  const item = element('div', '');
+  item.className = 'detail-item';
+  item.append(element('strong', title));
+  if (description) item.append(element('p', description));
+  root.append(item);
+  return item;
+}
+
+async function showCampaignDetails(draw, trigger) {
+  const root = $('campaign-details-content');
+  root.replaceChildren(element('p', 'Loading campaign details…'));
+  openDialog(campaignDialog, trigger);
+  try {
+    const data = await request('/api/draws/' + draw.id);
+    const campaign = data.campaign;
+    root.replaceChildren();
+    const overview = detailSection(root, 'Campaign status');
+    detailItem(overview, campaign.title, campaign.description || 'No description');
+    detailItem(overview,
+      campaign.entry_mode === 'transfer'
+        ? `${campaign.entry_item} · ${campaign.quantity_per_ticket} per entry · ${campaign.verified_entries ?? 0} / ${campaign.minimum_entries} verified`
+        : `${campaign.entry_count ?? 0} free entries`,
+      campaign.closes_at ? 'Closes ' + new Date(Number(campaign.closes_at)).toLocaleString() : 'Waiting for the minimum entry threshold');
+    if (campaign.reveal_at) detailItem(overview, 'Winner reveal', new Date(Number(campaign.reveal_at)).toLocaleString());
+    if (campaign.cancellation_reason) detailItem(overview, 'Cancellation reason', campaign.cancellation_reason);
+    if (data.entryToken) {
+      detailItem(overview, 'Transfer message token', data.entryToken + ' — include this exact token in every Torn transfer message');
+    }
+    if (data.isHost && data.sync) {
+      detailItem(overview, 'Log sync', data.sync.checked_through
+        ? 'Checked through ' + new Date(Number(data.sync.checked_through) * 1000).toLocaleString()
+        : 'No received logs checked yet');
+      if (data.sync.last_error) detailItem(overview, 'Latest sync warning', data.sync.last_error);
+    }
+    if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost &&
+        campaign.drawn_at === null && campaign.cancelled_at === null &&
+        (campaign.closes_at == null || Number(campaign.closes_at) > Date.now())) {
+      const enrollment = detailSection(root, 'Participation');
+      if (data.enrolled) {
+        detailItem(enrollment, 'You are enrolled', 'Send the required entry asset directly in Torn and include the campaign token above in the transfer message.');
+      } else {
+        const enroll = element('button', 'Enroll in campaign');
+        enroll.className = 'primary';
+        enroll.onclick = () => act(enroll, async () => {
+          await request('/api/draws/' + draw.id + '/enroll', {});
+          await showCampaignDetails(draw, trigger);
+        });
+        enrollment.append(enroll);
+      }
+    }
+    if (data.isHost && campaign.entry_mode === 'transfer' && campaign.drawn_at === null && campaign.cancelled_at === null) {
+      const actions = detailSection(root, 'Host actions');
+      const sync = element('button', 'Sync received transfers');
+      sync.className = 'secondary';
+      sync.onclick = () => act(sync, async () => {
+        const result = await request('/api/draws/' + draw.id + '/sync', {});
+        status(`Sync checked ${result.matched ?? 0} matching transfers: ${result.counted ?? 0} counted, ${result.refunds ?? 0} flagged for refund, ${result.waiting ?? 0} awaiting eligibility.`);
+        await showCampaignDetails(draw, trigger);
+        await refresh();
+      });
+      const cancel = element('button', 'Cancel campaign');
+      cancel.className = 'secondary';
+      cancel.onclick = () => {
+        const note = window.prompt('Why are you cancelling this campaign?');
+        if (note === null) return;
+        void act(cancel, async () => {
+          await request('/api/draws/' + draw.id + '/cancel', { note });
+          await showCampaignDetails(draw, trigger);
+          await refresh();
+        });
+      };
+      actions.append(sync, cancel);
+    }
+    if (data.submissions?.length) {
+      const submissions = detailSection(root, data.isHost ? 'Verified entries' : 'Your entries');
+      for (const submission of data.submissions) {
+        detailItem(submissions,
+          `${submission.player_name} [${submission.player_id}] · ${submission.quantity} ${campaign.entry_item ?? ''}`,
+          `Status: ${submission.status} · ${new Date(Number(submission.created_at)).toLocaleString()}`);
+      }
+    }
+    if (data.receipts?.length) {
+      const receipts = detailSection(root, data.isHost ? 'Received transfers' : 'Your transfer receipts');
+      for (const receipt of data.receipts) {
+        const item = detailItem(receipts,
+          `Player ${receipt.sender_player_id} · ${receipt.state}`,
+          `${receipt.kind} · ${new Date(Number(receipt.received_at)).toLocaleString()} · ${JSON.stringify(receipt.assets)} · ${receipt.reason ?? ''}`);
+        if (data.isHost && ['awaiting_eligibility', 'counted'].includes(receipt.state)) {
+          const exclude = element('button', receipt.state === 'counted' ? 'Reject entry and queue refund' : 'Exclude and queue refund');
+          exclude.className = 'secondary';
+          exclude.onclick = () => {
+            const note = window.prompt('Why should this transfer be excluded?');
+            if (note === null) return;
+            void act(exclude, async () => {
+              await request('/api/draws/' + draw.id + '/receipts/' + encodeURIComponent(receipt.log_id) + '/exclude', { note });
+              await showCampaignDetails(draw, trigger);
+            });
+          };
+          item.append(exclude);
+        }
+      }
+    }
+    if (data.refunds?.length) {
+      const refunds = detailSection(root, 'Refund queue');
+      for (const refund of data.refunds) {
+        const item = detailItem(refunds,
+          `Player ${refund.sender_player_id} · ${refund.kind} · ${refund.refunded_at ? 'Refund recorded' : 'Refund required'}`,
+          `${refund.reason} · ${JSON.stringify(refund.assets)} · ${refund.refund_reference ?? ''}`);
+        if (data.isHost && refund.refunded_at == null) {
+          const mark = element('button', 'Mark refund sent');
+          mark.className = 'secondary';
+          mark.onclick = () => {
+            const reference = window.prompt('Enter the Torn refund transfer reference:');
+            if (reference === null) return;
+            void act(mark, async () => {
+              await request('/api/draws/' + draw.id + '/refunds/' + encodeURIComponent(refund.log_id) + '/mark', { reference });
+              await showCampaignDetails(draw, trigger);
+            });
+          };
+          item.append(mark);
+        }
+      }
+    }
+    if (data.winners?.length) {
+      const winners = detailSection(root, 'Winners and prizes');
+      for (const winner of data.winners) {
+        const item = detailItem(winners,
+          `#${winner.prize_rank} · ${winner.player_name} [${winner.player_id}] · ${winner.quantity} ${winner.prize_item}`,
+          winner.paid_at ? 'Prize sent · ' + (winner.payment_reference ?? '') : 'Prize not yet marked as sent');
+        if (data.isHost && winner.paid_at == null) {
+          const mark = element('button', 'Mark prize sent');
+          mark.className = 'secondary';
+          mark.onclick = () => {
+            const reference = window.prompt('Enter the Torn prize transfer reference:');
+            if (reference === null) return;
+            void act(mark, async () => {
+              await request('/api/draws/' + draw.id + '/winners/' + winner.prize_rank + '/paid', { reference });
+              await showCampaignDetails(draw, trigger);
+            });
+          };
+          item.append(mark);
+        } else if (String(winner.player_id) === String(currentViewer?.id) && winner.paid_at && !winner.received_at) {
+          const confirm = element('button', 'Confirm prize received');
+          confirm.className = 'primary';
+          confirm.onclick = () => act(confirm, async () => {
+            await request('/api/draws/' + draw.id + '/winners/' + winner.prize_rank + '/received', {});
+            await showCampaignDetails(draw, trigger);
+          });
+          item.append(confirm);
+        } else if (winner.received_at) {
+          item.append(element('p', 'Winner confirmed receipt.'));
+        }
+        if (data.isHost && campaign.reveal_at && Number(campaign.reveal_at) <= Date.now()) {
+          const correct = element('button', 'Correct display name');
+          correct.className = 'secondary';
+          correct.onclick = () => {
+            const name = window.prompt('Correct winner display name (player ID remains unchanged):', winner.player_name);
+            if (name === null) return;
+            const reason = window.prompt('Reason for the display-name correction:');
+            if (reason === null) return;
+            void act(correct, async () => {
+              await request('/api/draws/' + draw.id + '/winners/' + winner.prize_rank + '/name', { name, reason });
+              await showCampaignDetails(draw, trigger);
+            });
+          };
+          item.append(correct);
+        }
+        if (data.isAdmin && campaign.reveal_at && Date.now() >= Number(campaign.reveal_at) - 86400000 && Date.now() < Number(campaign.reveal_at)) {
+          const replace = element('button', 'Replace winner (admin)');
+          replace.className = 'secondary';
+          replace.onclick = () => {
+            const replacementPlayerId = window.prompt('Enter the ID of another verified entrant:');
+            if (replacementPlayerId === null) return;
+            const reason = window.prompt('Internal audit reason for this replacement:');
+            if (reason === null) return;
+            void act(replace, async () => {
+              await request('/api/draws/' + draw.id + '/winners/' + winner.prize_rank + '/override', {
+                replacementPlayerId: Number(replacementPlayerId), reason,
+              });
+              await showCampaignDetails(draw, trigger);
+            });
+          };
+          item.append(replace);
+        }
+      }
+    } else if (campaign.drawn_at && campaign.reveal_at && Number(campaign.reveal_at) > Date.now()) {
+      detailSection(root, 'Results sealed', 'Winners were selected and saved. They will be visible after the scheduled reveal time.');
+    }
+  } catch (error) {
+    root.replaceChildren(element('p', error.message));
+  }
 }
 
 async function refresh() {
@@ -144,6 +366,7 @@ $('open-create').onclick = event => {
 };
 $('close-create').onclick = () => dialog.close();
 $('close-report').onclick = () => reportDialog.close();
+$('close-campaign').onclick = () => campaignDialog.close();
 $('report-form').onsubmit = event => {
   event.preventDefault();
   const form = event.currentTarget;

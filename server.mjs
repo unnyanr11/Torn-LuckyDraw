@@ -2,6 +2,9 @@ import { createServer } from 'node:http';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { tornGet } from './torn.mjs';
+import { decryptTornKey, encryptTornKey } from './lucky-draw-credentials.mjs';
+import { checkCampaignEligibility, syncCampaignPage } from './lucky-draw-sync.mjs';
+import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const expiry = 12 * 60 * 60 * 1000;
@@ -57,14 +60,15 @@ export async function verifyTornIdentity(key, fetcher = fetch) {
   return { id, name };
 }
 
-export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false }) {
+export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false, credentialSecret = process.env.LUCKY_DRAW_KEY_ENCRYPTION_SECRET, torn = tornGet }) {
   const assets = serveAssets ? loadAssets() : new Map();
   const cookie = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
+  const adminIds = new Set(String(process.env.LUCKY_DRAW_ADMIN_IDS ?? '').split(',').map(value => value.trim()).filter(value => /^\d+$/.test(value)));
 
   async function processDue(now = Date.now()) {
     await db.transaction(async tx => {
       const { rows: due } = await tx.query(
-        'SELECT id FROM torn_lucky_draw.campaigns WHERE drawn_at IS NULL AND closes_at <= $1 ORDER BY closes_at, id LIMIT 25 FOR UPDATE SKIP LOCKED',
+        "SELECT id FROM torn_lucky_draw.campaigns WHERE entry_mode = 'free' AND drawn_at IS NULL AND closes_at <= $1 ORDER BY closes_at, id LIMIT 25 FOR UPDATE SKIP LOCKED",
         [now],
       );
       for (const { id } of due) {
@@ -78,6 +82,35 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         );
       }
     });
+  }
+
+  async function processTransferCampaigns(now = Date.now()) {
+    if (!credentialSecret) return;
+    const { rows } = await db.query(`
+      SELECT c.id, c.creator_id
+        FROM torn_lucky_draw.campaigns c
+        JOIN torn_lucky_draw.sync_state s ON s.campaign_id = c.id
+       WHERE c.entry_mode = 'transfer' AND c.drawn_at IS NULL AND c.cancelled_at IS NULL
+         AND (s.last_sync_at IS NULL OR s.last_sync_at <= $1)
+       ORDER BY c.closes_at NULLS FIRST, c.id
+       LIMIT 1
+    `, [now - 60000]);
+    for (const campaign of rows) {
+      try {
+        await syncCampaignPage({
+          database: db, campaignId: campaign.id, ownerId: campaign.creator_id,
+          credentialSecret, torn, now,
+        });
+        await finalizeTransferCampaign(db, campaign.id, now);
+      } catch (error) {
+        const message = String(error?.message ?? 'Unknown transfer sync error').slice(0, 500);
+        await db.query(
+          'UPDATE torn_lucky_draw.sync_state SET last_error = $2 WHERE campaign_id = $1',
+          [campaign.id, message],
+        ).catch(() => {});
+        console.error('Transfer campaign sync failed', { campaignId: campaign.id, message });
+      }
+    }
   }
 
   const handler = async (req, res) => {
@@ -109,12 +142,24 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         [tokenHash, now],
       )).rows[0] ?? null : null;
 
+      if (req.method === 'GET' && pathname === '/api/cron/transfer-sync') {
+        const secret = process.env.CRON_SECRET;
+        if (!secret || req.headers.authorization !== 'Bearer ' + secret) {
+          throw new RequestError(401, 'Unauthorized scheduled task.');
+        }
+        stage = 'transfer_cron';
+        await processTransferCampaigns(now);
+        return send(200, { processed: true });
+      }
+
       if (req.method === 'GET' && pathname === '/api/draws') {
         stage = 'draw_list';
         await processDue(now);
         const { rows } = await db.query(`
           SELECT row_to_json(draw) AS campaign FROM (
-            SELECT c.id, c.title, c.description, c.closes_at, c.drawn_at, c.winner_id, c.winner_name,
+            SELECT c.id, c.title, c.description, c.closes_at, c.drawn_at,
+              CASE WHEN c.entry_mode = 'transfer' AND c.reveal_at > $3 THEN NULL ELSE c.winner_id END AS winner_id,
+              CASE WHEN c.entry_mode = 'transfer' AND c.reveal_at > $3 THEN NULL ELSE c.winner_name END AS winner_name,
               c.entry_mode, c.audience, c.faction_id, c.entry_item, c.quantity_per_ticket,
               c.max_tickets_per_player, c.prize_mode, c.prizes, c.deposit_mode,
               c.maximum_deposit, c.minimum_entries, c.days_after_threshold,
@@ -123,13 +168,84 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               coalesce(c.creator_id = $1, false) AS is_creator,
               (SELECT count(*) FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id) AS entry_count,
               (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'approved') AS verified_entries,
-              (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'pending') AS pending_entries,
+              (SELECT count(*) FROM torn_lucky_draw.receipts r WHERE r.campaign_id = c.id AND r.state = 'awaiting_eligibility') AS pending_entries,
               EXISTS(SELECT 1 FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id AND e.player_id = $1) AS entered
             FROM torn_lucky_draw.campaigns c
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
           ) draw
-        `, [viewer?.id ?? 0, url.searchParams.get('draw')]);
+        `, [viewer?.id ?? 0, url.searchParams.get('draw'), now]);
         return send(200, { viewer, campaigns: rows.map(row => row.campaign) });
+      }
+
+      const detailsMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(pathname);
+      if (req.method === 'GET' && detailsMatch) {
+        const { rows: [campaign] } = await db.query(
+          'SELECT * FROM torn_lucky_draw.campaigns WHERE id = $1',
+          [detailsMatch[1]],
+        );
+        if (!campaign) throw new RequestError(404, 'Draw not found.');
+        const { rows: [stats] } = await db.query(`
+          SELECT
+            (SELECT count(*) FROM torn_lucky_draw.entries WHERE campaign_id = $1)::integer AS entry_count,
+            (SELECT count(*) FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved')::integer AS verified_entries,
+            (SELECT count(*) FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state = 'awaiting_eligibility')::integer AS pending_entries
+        `, [campaign.id]);
+        campaign.entry_count = stats.entry_count;
+        campaign.verified_entries = stats.verified_entries;
+        campaign.pending_entries = stats.pending_entries;
+        const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
+        const isAdmin = Boolean(viewer && adminIds.has(String(viewer.id)));
+        const enrollment = viewer && campaign.entry_mode === 'transfer'
+          ? (await db.query(
+            'SELECT 1 FROM torn_lucky_draw.enrollments WHERE campaign_id = $1 AND player_id = $2',
+            [campaign.id, viewer.id],
+          )).rows[0] ?? null
+          : null;
+        const revealed = campaign.entry_mode !== 'transfer' || (campaign.reveal_at != null && Number(campaign.reveal_at) <= now);
+        const publicCampaign = { ...campaign };
+        delete publicCampaign.entry_token;
+        if (!revealed) {
+          publicCampaign.winner_id = null;
+          publicCampaign.winner_name = null;
+        }
+        const submissions = viewer
+          ? await db.query(
+            isHost || isAdmin
+              ? 'SELECT id, player_id, player_name, quantity, tickets, status, review_note, created_at, verified_level, verified_faction_id FROM torn_lucky_draw.submissions WHERE campaign_id = $1 ORDER BY created_at, id'
+              : 'SELECT id, player_id, player_name, quantity, tickets, status, created_at FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 ORDER BY created_at, id',
+            isHost || isAdmin ? [campaign.id] : [campaign.id, viewer.id],
+          )
+          : { rows: [] };
+        const receipts = viewer
+          ? await db.query(
+            isHost
+              ? 'SELECT log_id, sender_player_id, received_at, kind, assets, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 ORDER BY received_at DESC, log_id LIMIT 200'
+              : 'SELECT log_id, sender_player_id, received_at, kind, assets, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY received_at DESC, log_id LIMIT 100',
+            isHost ? [campaign.id] : [campaign.id, viewer.id],
+          )
+          : { rows: [] };
+        const refunds = isHost
+          ? await db.query(
+            'SELECT log_id, sender_player_id, kind, assets, reason, refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id',
+            [campaign.id],
+          )
+          : { rows: [] };
+        const adminOverrideWindow = isAdmin && campaign.reveal_at != null && now >= Number(campaign.reveal_at) - 86400000 && now < Number(campaign.reveal_at);
+        const winners = revealed || adminOverrideWindow
+          ? await db.query(
+            'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, payment_reference, paid_at, received_at FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank',
+            [campaign.id],
+          )
+          : { rows: [] };
+        const sync = isHost
+          ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
+          : null;
+        return send(200, {
+          campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(enrollment),
+          entryToken: campaign.entry_token,
+          submissions: submissions.rows, receipts: receipts.rows,
+          refunds: refunds.rows, winners: winners.rows, sync,
+        });
       }
 
       if (req.method !== 'POST') throw new RequestError(404, 'Page not found.');
@@ -178,6 +294,14 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           await tx.query('DELETE FROM torn_lucky_draw.sessions WHERE token_hash = $1 OR expires_at <= $2', [tokenHash, now]);
           await tx.query('INSERT INTO torn_lucky_draw.sessions VALUES ($1, $2, $3, $4)',
             [digest(nextToken), player.id, player.name, now + expiry]);
+          if (credentialSecret) {
+            const encryptedKey = encryptTornKey(body.key, credentialSecret);
+            await tx.query(`
+              INSERT INTO torn_lucky_draw.api_credentials (player_id, encrypted_key, updated_at)
+              VALUES ($1, $2, $3)
+              ON CONFLICT (player_id) DO UPDATE SET encrypted_key = EXCLUDED.encrypted_key, updated_at = EXCLUDED.updated_at
+            `, [player.id, encryptedKey, now]);
+          }
         });
         res.setHeader('Set-Cookie', 'draw_session=' + nextToken + '; Max-Age=43200; ' + cookie);
         return send(200, player);
@@ -211,8 +335,11 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           return send(201, { id });
         }
 
+        if (!credentialSecret) {
+          throw new RequestError(503, 'Verified-transfer campaigns require LUCKY_DRAW_KEY_ENCRYPTION_SECRET to be configured by the site administrator.');
+        }
         const audience = body.audience ?? 'all';
-        const factionId = body.factionId == null ? null : Number(body.factionId);
+        let factionId = body.factionId == null ? null : Number(body.factionId);
         const entryItem = typeof body.entryItem === 'string' ? body.entryItem.trim() : '';
         const quantity = Number(body.quantityPerTicket);
         const prizeMode = body.prizeMode;
@@ -223,7 +350,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const daysAfterThreshold = Number(body.daysAfterThreshold ?? 7);
         const revealDelayHours = Number(body.revealDelayHours ?? 24);
         if (title.length < 3 || !['all', 'new_players', 'faction'].includes(audience) ||
-            (audience === 'faction' && (!Number.isSafeInteger(factionId) || factionId <= 0)) ||
+            (audience === 'faction' && factionId !== null && (!Number.isSafeInteger(factionId) || factionId <= 0)) ||
             !entryItem || entryItem.length > 100 || entryItem.toLowerCase() === 'points' ||
             !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1_000_000_000_000 ||
             !['fixed', 'range'].includes(depositMode) ||
@@ -256,22 +383,51 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           throw new RequestError(400, 'Prize percentages cannot exceed 100% in total.');
         }
 
+        const { rows: [hostCredential] } = await db.query(
+          'SELECT encrypted_key FROM torn_lucky_draw.api_credentials WHERE player_id = $1',
+          [viewer.id],
+        );
+        if (!hostCredential) {
+          throw new RequestError(409, 'Sign out and sign in again to securely register your host Torn key.');
+        }
+        const hostKey = decryptTornKey(hostCredential.encrypted_key, credentialSecret);
+        if (audience === 'faction' && factionId === null) {
+          let faction;
+          try { faction = await torn('/user/faction', hostKey); }
+          catch { throw new RequestError(503, 'Could not verify the host faction. Check the host key has faction access.'); }
+          factionId = Number((faction.faction ?? faction).id);
+          if (!Number.isSafeInteger(factionId) || factionId <= 0) {
+            throw new RequestError(400, 'A valid host faction could not be verified.');
+          }
+        }
+        let entryItemId = null;
+        if (entryItem.toLowerCase() !== 'cash') {
+          let catalogue;
+          try { catalogue = await torn('/torn/items', hostKey); }
+          catch { throw new RequestError(503, 'Could not load Torn item names. Check that the host key has Torn item access.'); }
+          const items = Array.isArray(catalogue.items) ? catalogue.items : Object.values(catalogue.items ?? {});
+          const match = items.find(item => String(item?.name ?? '').trim().toLowerCase() === entryItem.toLowerCase());
+          if (!Number.isSafeInteger(Number(match?.id)) || Number(match.id) <= 0) {
+            throw new RequestError(400, 'Choose an item name that exists in Torn’s item catalogue.');
+          }
+          entryItemId = Number(match.id);
+        }
         const entryToken = 'TH-' + randomBytes(10).toString('hex').toUpperCase();
         const syncParameters = { from: String(Math.floor(now / 1000)), limit: '100' };
         await db.transaction(async tx => {
           await tx.query(`
             INSERT INTO torn_lucky_draw.campaigns (
               id, title, description, closes_at, creator_id, entry_mode, audience, faction_id,
-              entry_token, entry_verification, entry_item, quantity_per_ticket, max_tickets_per_player,
+              entry_token, entry_verification, entry_item, entry_item_id, quantity_per_ticket, max_tickets_per_player,
               prize_mode, prizes, deposit_mode, maximum_deposit, minimum_entries,
               days_after_threshold, closing_policy, reveal_delay_hours, fair_entry_rules
             ) VALUES (
-              $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, 'token', $8, $9, 1,
-              $10, $11, $12, $13, $14, $15, 'entry_threshold', $16, true
+              $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, 'token', $8, $9, $10, 1,
+              $11, $12, $13, $14, $15, $16, 'entry_threshold', $17, true
             )
           `, [
             id, title, description, viewer.id, audience, factionId, entryToken, entryItem,
-            quantity, prizeMode, cleanPrizes, depositMode, maximumDeposit,
+            entryItemId, quantity, prizeMode, JSON.stringify(cleanPrizes), depositMode, maximumDeposit,
             minimumEntries, daysAfterThreshold, revealDelayHours,
           ]);
           await tx.query(
@@ -280,6 +436,261 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           );
         });
         return send(201, { id, entryToken });
+      }
+
+      const enrollMatch = /^\/api\/draws\/([a-f0-9-]{36})\/enroll$/.exec(pathname);
+      if (enrollMatch) {
+        stage = 'campaign_enroll';
+        const { rows: [campaign] } = await db.query(
+          'SELECT * FROM torn_lucky_draw.campaigns WHERE id = $1',
+          [enrollMatch[1]],
+        );
+        if (!campaign) throw new RequestError(404, 'Campaign not found.');
+        if (campaign.entry_mode !== 'transfer') throw new RequestError(400, 'Only transfer campaigns use enrollment.');
+        if (String(campaign.creator_id) === String(viewer.id)) throw new RequestError(403, 'Hosts cannot enroll in their own campaigns.');
+        if (campaign.cancelled_at !== null || campaign.drawn_at !== null || (campaign.closes_at !== null && Number(campaign.closes_at) <= now)) {
+          throw new RequestError(409, 'Enrollment is closed.');
+        }
+        const eligibility = await checkCampaignEligibility({
+          database: db, campaign, playerId: viewer.id, credentialSecret, torn,
+        });
+        if (!eligibility.eligible) throw new RequestError(403, eligibility.reason);
+        await db.query(`
+          INSERT INTO torn_lucky_draw.enrollments (
+            campaign_id, player_id, player_name, enrolled_at, verified_level, verified_faction_id
+          ) VALUES ($1, $2, $3, $4, $5, $6)
+          ON CONFLICT (campaign_id, player_id) DO UPDATE SET
+            player_name = EXCLUDED.player_name,
+            verified_level = EXCLUDED.verified_level,
+            verified_faction_id = EXCLUDED.verified_faction_id
+        `, [campaign.id, viewer.id, viewer.name, now, eligibility.level, eligibility.factionId]);
+        return send(200, { enrolled: true });
+      }
+
+      const syncMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/sync$/.exec(pathname);
+      if (syncMatch) {
+        stage = 'transfer_sync';
+        const result = await syncCampaignPage({
+          database: db, campaignId: syncMatch[1], ownerId: viewer.id,
+          credentialSecret, torn, now,
+        });
+        const finalization = await finalizeTransferCampaign(db, syncMatch[1], now);
+        return send(200, { ...result, finalization });
+      }
+
+      const overrideMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/override$/.exec(pathname);
+      if (overrideMatch) {
+        if (!adminIds.has(String(viewer.id))) throw new RequestError(403, 'This action is restricted to Lucky Draw administrators.');
+        const replacementId = Number(body.replacementPlayerId);
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (!Number.isSafeInteger(replacementId) || replacementId <= 0 || reason.length < 5 || reason.length > 2000) {
+          throw new RequestError(400, 'Provide a valid replacement player ID and an internal reason (5–2,000 characters).');
+        }
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT reveal_at, drawn_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [overrideMatch[1]],
+          );
+          if (!campaign || campaign.drawn_at === null || campaign.reveal_at === null) throw new RequestError(404, 'Sealed campaign results were not found.');
+          if (now < Number(campaign.reveal_at) - 86400000 || now >= Number(campaign.reveal_at)) {
+            throw new RequestError(409, 'Winner replacement is allowed only during the final 24 hours before reveal.');
+          }
+          const { rows: [candidate] } = await tx.query(
+            "SELECT player_id, player_name FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved' LIMIT 1",
+            [overrideMatch[1], replacementId],
+          );
+          if (!candidate) throw new RequestError(400, 'The replacement must be a verified entrant in this campaign.');
+          const { rows: [current] } = await tx.query(
+            'SELECT player_id FROM torn_lucky_draw.winners WHERE campaign_id = $1 AND prize_rank = $2 FOR UPDATE',
+            [overrideMatch[1], Number(overrideMatch[2])],
+          );
+          if (!current) throw new RequestError(404, 'Prize tier not found.');
+          if (Number(current.player_id) === replacementId) throw new RequestError(400, 'Choose a different replacement player.');
+          const { rows: [duplicate] } = await tx.query(
+            'SELECT 1 FROM torn_lucky_draw.winners WHERE campaign_id = $1 AND player_id = $2 AND prize_rank <> $3',
+            [overrideMatch[1], replacementId, Number(overrideMatch[2])],
+          );
+          if (duplicate) throw new RequestError(409, 'This player already holds another prize in the campaign.');
+          await tx.query(`
+            INSERT INTO torn_lucky_draw.winner_override_audit (
+              campaign_id, prize_rank, previous_player_id, replacement_player_id,
+              internal_reason, changed_by, changed_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+          `, [overrideMatch[1], Number(overrideMatch[2]), current.player_id, replacementId, reason, viewer.id, now]);
+          await tx.query(
+            'UPDATE torn_lucky_draw.winners SET player_id = $3, player_name = $4, original_player_name = $4, payment_reference = NULL, paid_at = NULL, received_at = NULL WHERE campaign_id = $1 AND prize_rank = $2',
+            [overrideMatch[1], Number(overrideMatch[2]), replacementId, candidate.player_name],
+          );
+          if (Number(overrideMatch[2]) === 1) {
+            await tx.query(
+              'UPDATE torn_lucky_draw.campaigns SET winner_id = $2, winner_name = $3 WHERE id = $1',
+              [overrideMatch[1], replacementId, candidate.player_name],
+            );
+          }
+        });
+        return send(200, { replaced: true });
+      }
+
+      const excludeMatch = /^\/api\/draws\/([a-f0-9-]{36})\/receipts\/([A-Za-z0-9._~-]{1,200})\/exclude$/.exec(pathname);
+      if (excludeMatch) {
+        const note = typeof body.note === 'string' ? body.note.trim() : '';
+        if (note.length < 3 || note.length > 2000) throw new RequestError(400, 'Explain why this receipt is excluded (3–2,000 characters).');
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT creator_id, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [excludeMatch[1]],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can exclude a receipt.');
+          if (campaign.drawn_at !== null || campaign.cancelled_at !== null) throw new RequestError(409, 'The campaign is already final.');
+          const { rows: [receipt] } = await tx.query(
+            "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $3 WHERE campaign_id = $1 AND log_id = $2 AND state IN ('awaiting_eligibility', 'counted') RETURNING *",
+            [excludeMatch[1], excludeMatch[2], note],
+          );
+          if (!receipt) throw new RequestError(404, 'Receipt is not eligible for host review or was already resolved.');
+          {
+            const { rows: [submission] } = await tx.query(
+              'DELETE FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND transfer_reference = $2 RETURNING quantity',
+              [excludeMatch[1], receipt.log_id],
+            );
+            if (submission) {
+              await tx.query(
+                'UPDATE torn_lucky_draw.campaigns SET pool_quantity = greatest(0, pool_quantity - $2) WHERE id = $1',
+                [excludeMatch[1], submission.quantity],
+              );
+            }
+          }
+          await tx.query(`
+            INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
+            VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
+          `, [excludeMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), note]);
+        });
+        return send(200, { excluded: true, refundQueued: true });
+      }
+
+      const refundMatch = /^\/api\/draws\/([a-f0-9-]{36})\/refunds\/([A-Za-z0-9._~-]{1,200})\/mark$/.exec(pathname);
+      if (refundMatch) {
+        const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
+        if (reference.length < 3 || reference.length > 200) throw new RequestError(400, 'Enter a valid Torn refund transfer reference.');
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT creator_id, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [refundMatch[1]],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can record refunds.');
+          const { rows: [task] } = await tx.query(
+            'UPDATE torn_lucky_draw.refund_tasks SET refunded_at = $3, refund_reference = $4 WHERE campaign_id = $1 AND log_id = $2 AND refunded_at IS NULL RETURNING *',
+            [refundMatch[1], refundMatch[2], now, reference],
+          );
+          if (!task) throw new RequestError(404, 'Refund task is missing or already marked complete.');
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.refund_events (campaign_id, log_id, assets, transfer_reference, created_at) VALUES ($1, $2, $3, $4, $5)',
+            [refundMatch[1], refundMatch[2], JSON.stringify(task.assets), reference, now],
+          );
+        });
+        return send(200, { refunded: true });
+      }
+
+      const cancelMatch = /^\/api\/draws\/([a-f0-9-]{36})\/cancel$/.exec(pathname);
+      if (cancelMatch) {
+        const note = typeof body.note === 'string' ? body.note.trim() : '';
+        if (note.length < 3 || note.length > 2000) throw new RequestError(400, 'Give a cancellation reason (3–2,000 characters).');
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT creator_id, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [cancelMatch[1]],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can cancel this campaign.');
+          if (campaign.drawn_at !== null || campaign.cancelled_at !== null) throw new RequestError(409, 'The campaign is already final.');
+          await tx.query(
+            'UPDATE torn_lucky_draw.campaigns SET cancelled_at = $2, cancellation_reason = $3 WHERE id = $1',
+            [cancelMatch[1], now, note],
+          );
+          const { rows: receipts } = await tx.query(
+            "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $2 WHERE campaign_id = $1 AND state IN ('counted', 'pending', 'awaiting_eligibility') RETURNING *",
+            [cancelMatch[1], 'Campaign cancelled: ' + note],
+          );
+          for (const receipt of receipts) {
+            await tx.query(`
+              INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
+              VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
+            `, [cancelMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Campaign cancelled: ' + note]);
+          }
+        });
+        return send(200, { cancelled: true });
+      }
+
+      const nameMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/name$/.exec(pathname);
+      if (nameMatch) {
+        const newName = typeof body.name === 'string' ? body.name.trim() : '';
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (!newName || newName.length > 100 || reason.length < 3 || reason.length > 2000) {
+          throw new RequestError(400, 'Enter a display name (1–100 characters) and correction reason (3–2,000 characters).');
+        }
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT creator_id, reveal_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [nameMatch[1]],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can correct a winner display name.');
+          if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Winner names can be corrected only after the results are revealed.');
+          const { rows: [winner] } = await tx.query(
+            'SELECT player_id, player_name FROM torn_lucky_draw.winners WHERE campaign_id = $1 AND prize_rank = $2 FOR UPDATE',
+            [nameMatch[1], Number(nameMatch[2])],
+          );
+          if (!winner) throw new RequestError(404, 'Winner not found.');
+          if (winner.player_name === newName) throw new RequestError(400, 'The display name is unchanged.');
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.name_audit (campaign_id, prize_rank, old_name, new_name, reason, changed_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [nameMatch[1], Number(nameMatch[2]), winner.player_name, newName, reason, now],
+          );
+          await tx.query(
+            'UPDATE torn_lucky_draw.winners SET player_name = $3, name_corrected_at = $4, name_correction_reason = $5 WHERE campaign_id = $1 AND prize_rank = $2',
+            [nameMatch[1], Number(nameMatch[2]), newName, now, reason],
+          );
+          if (Number(nameMatch[2]) === 1) {
+            await tx.query('UPDATE torn_lucky_draw.campaigns SET winner_name = $2 WHERE id = $1', [nameMatch[1], newName]);
+          }
+        });
+        return send(200, { corrected: true });
+      }
+
+      const paidMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/paid$/.exec(pathname);
+      if (paidMatch) {
+        const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
+        if (reference.length < 3 || reference.length > 200) throw new RequestError(400, 'Enter the Torn prize transfer reference.');
+        const { rows: [campaign] } = await db.query(
+          'SELECT creator_id, reveal_at FROM torn_lucky_draw.campaigns WHERE id = $1',
+          [paidMatch[1]],
+        );
+        if (!campaign) throw new RequestError(404, 'Campaign not found.');
+        if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can record prize payouts.');
+        if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Prizes remain sealed until the reveal time.');
+        const { rowCount } = await db.query(
+          'UPDATE torn_lucky_draw.winners SET payment_reference = $3, paid_at = $4 WHERE campaign_id = $1 AND prize_rank = $2 AND paid_at IS NULL',
+          [paidMatch[1], Number(paidMatch[2]), reference, now],
+        );
+        if (!rowCount) throw new RequestError(404, 'Prize is missing or already marked as sent.');
+        return send(200, { paid: true });
+      }
+
+      const receivedMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/received$/.exec(pathname);
+      if (receivedMatch) {
+        const { rows: [campaign] } = await db.query(
+          'SELECT reveal_at FROM torn_lucky_draw.campaigns WHERE id = $1',
+          [receivedMatch[1]],
+        );
+        if (!campaign) throw new RequestError(404, 'Campaign not found.');
+        if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Results are not revealed yet.');
+        const { rowCount } = await db.query(
+          'UPDATE torn_lucky_draw.winners SET received_at = $4 WHERE campaign_id = $1 AND prize_rank = $2 AND player_id = $3 AND paid_at IS NOT NULL AND received_at IS NULL',
+          [receivedMatch[1], Number(receivedMatch[2]), viewer.id, now],
+        );
+        if (!rowCount) throw new RequestError(404, 'Only the winning player can confirm a sent prize.');
+        return send(200, { received: true });
       }
 
       const match = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(enter|report)$/.exec(pathname);
@@ -319,12 +730,23 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       });
       return send(200, { entered: true });
     } catch (error) {
-      if (error instanceof RequestError) return send(error.status, { error: error.message });
+      if (error instanceof RequestError || Number.isInteger(error?.status)) {
+        return send(error.status, { error: error.message });
+      }
+      if (stage === 'transfer_sync') {
+        if ([7, 16].includes(error?.code)) {
+          return send(403, { error: 'The host Torn key needs access to received money/item logs and Torn item data.' });
+        }
+        if ([5, 8, 14].includes(error?.code)) {
+          return send(429, { error: 'Torn request quota reached. Wait before syncing again.' });
+        }
+        return send(503, { error: 'Could not sync received transfers. Check the host key and retry.' });
+      }
       const reference = randomUUID();
       const code = [error?.code, error?.cause?.code].find(value =>
         typeof value === 'string' && /^[A-Z0-9_]{2,40}$/.test(value),
       ) ?? 'UNKNOWN';
-      console.error('Lucky Draw request failed', { reference, stage, code });
+      console.error('Lucky Draw request failed', { reference, stage, code, message: error?.message });
       if (res.headersSent) return;
       if (['42P01', '42703', '3F000', '42501'].includes(code)) {
         return send(503, { error: 'Lucky Draw database setup is incomplete.', reference });
@@ -336,6 +758,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     }
   };
   handler.processDue = processDue;
+  handler.processTransferCampaigns = processTransferCampaigns;
   return handler;
 }
 
@@ -349,7 +772,17 @@ export function createApp(options) {
     try { await handler.processDue(); } catch { console.error('Could not process scheduled draws.'); }
     finally { processing = false; }
   }, 5000).unref();
+  let transferProcessing = false;
+  const transferInterval = setInterval(async () => {
+    if (transferProcessing) return;
+    transferProcessing = true;
+    try { await handler.processTransferCampaigns(); } catch { console.error('Could not process transfer campaigns.'); }
+    finally { transferProcessing = false; }
+  }, 60000).unref();
 
-  server.on('close', () => clearInterval(interval));
+  server.on('close', () => {
+    clearInterval(interval);
+    clearInterval(transferInterval);
+  });
   return server;
 }

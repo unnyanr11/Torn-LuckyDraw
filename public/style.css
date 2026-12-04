@@ -136,3 +136,14 @@ dialog form button { justify-self: start; }
 
 #report-title { color: var(--muted); margin-bottom: .65rem; }
 #report-status:not(:empty) { color: #d7ccff; margin-bottom: .65rem; }
+
+.campaign-dialog { width: min(100% - 32px, 680px); }
+#campaign-details-content { display: grid; gap: .85rem; }
+.detail-section { display: grid; gap: .55rem; padding: .85rem; border: 1px solid var(--line); border-radius: 12px; background: #0b0c1180; }
+.detail-section > p { color: var(--muted); font-size: .86rem; }
+.detail-row { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.detail-list { display: grid; gap: .55rem; }
+.detail-item { display: grid; gap: .2rem; padding: .65rem 0; border-top: 1px solid var(--line); }
+.detail-item:first-child { border-top: 0; padding-top: 0; }
+.detail-item p { color: var(--muted); font-size: .82rem; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
