@@ -102,8 +102,13 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           credentialSecret, torn, now,
         });
         await finalizeTransferCampaign(db, campaign.id, now);
-      } catch {
-        // Keep the worker resilient; the host can inspect and retry from the campaign card.
+      } catch (error) {
+        const message = String(error?.message ?? 'Unknown transfer sync error').slice(0, 500);
+        await db.query(
+          'UPDATE torn_lucky_draw.sync_state SET last_error = $2 WHERE campaign_id = $1',
+          [campaign.id, message],
+        ).catch(() => {});
+        console.error('Transfer campaign sync failed', { campaignId: campaign.id, message });
       }
     }
   }
