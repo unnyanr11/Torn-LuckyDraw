@@ -45,7 +45,7 @@ test('free entries are durable across sessions and the scheduled result is publi
       if (path === '/torn/logtypes') return { logtypes: [{ id: 1, title: 'Money receive' }, { id: 2, title: 'Item receive' }] };
       if (path.startsWith('/user/log?')) return {
         log: [{ id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
-          data: { sender: 2, items: [{ id: 206, qty: 2 }], message: 'Entry ' + transferToken } }],
+          data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } }],
         _metadata: { links: { next: null } },
       };
       throw new Error('Unexpected Torn endpoint ' + path);
@@ -79,7 +79,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   const player = await login(keyFor(2));
   const transfer = await post('/api/draws', {
     entryMode: 'transfer', title: 'Verified transfer campaign', description: 'Token-based entry',
-    audience: 'all', entryItem: 'Xanax', quantityPerTicket: 2,
+    audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
     prizeMode: 'pool', prizes: [{ percentage: 45 }],
     depositMode: 'fixed', minimumEntries: 1, daysAfterThreshold: 7, revealDelayHours: 48,
   }, host);
@@ -116,7 +116,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     [transferCampaign.id],
   );
   assert.equal(submission.player_id, 2);
-  assert.equal(submission.quantity, 2);
+  assert.equal(submission.quantity, 10);
   assert.equal(submission.status, 'approved');
   const closedAt = Date.now() - 1000;
   await postgres.query('UPDATE torn_lucky_draw.campaigns SET closes_at = $2 WHERE id = $1', [transferCampaign.id, closedAt]);
@@ -132,7 +132,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   assert.equal(storedWinner.player_id, 2);
   assert.equal(storedWinner.prize_item, 'Xanax');
-  assert.equal(storedWinner.quantity, 0);
+  assert.equal(storedWinner.quantity, 4);
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
