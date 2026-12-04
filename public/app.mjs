@@ -449,8 +449,11 @@ async function showCampaignDetails(draw, trigger) {
           enroll.className = 'primary enrollment-action';
           enroll.onclick = () => act(enroll, async () => {
             const result = await request('/api/draws/' + encodeURIComponent(draw.id) + '/enroll', {});
+            if (!result.enrolled || typeof result.entryToken !== 'string' || !result.entryToken.trim()) {
+              throw new Error('Enrollment was saved, but the campaign transfer code was not returned. Please reopen campaign details and try again.');
+            }
+            showCampaignEntryToken(result.entryToken, campaign);
             await showCampaignDetails(draw, trigger);
-            if (result.entryToken) showCampaignEntryToken(result.entryToken, campaign);
           });
           enrollment.append(enroll);
         } else {
