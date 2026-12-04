@@ -98,9 +98,12 @@ function card(draw, viewer) {
   host.append(profile);
   node.append(host);
 
-  const details = element('a', 'Campaign details');
+  const details = element('button', 'Campaign details');
+  details.type = 'button';
   details.className = 'primary campaign-details-link';
-  details.href = '/campaign?id=' + encodeURIComponent(draw.id);
+  details.addEventListener('click', () => {
+    window.location.assign('/campaign?id=' + encodeURIComponent(draw.id));
+  });
   node.append(details);
   return node;
 }
