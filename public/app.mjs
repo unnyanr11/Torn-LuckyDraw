@@ -559,6 +559,13 @@ async function showCampaignDetails(draw, trigger) {
     }
     if (data.winners?.length) {
       const winners = detailSection(root, 'Winners and prizes');
+      if (campaign.winner_seed_commitment) {
+        detailItem(winners, 'Draw fairness commitment', campaign.winner_seed_commitment);
+        if (campaign.winner_seed) {
+          detailItem(winners, 'Revealed draw seed', campaign.winner_seed);
+          detailItem(winners, 'Verification', 'Hash the revealed seed with SHA-256 and compare it with the commitment above. The seed was committed before winner selection.');
+        }
+      }
       for (const winner of data.winners) {
         const item = detailItem(winners,
           `#${winner.prize_rank} · ${winner.player_name} [${winner.player_id}] · ${winner.quantity} ${winner.prize_item}`,
