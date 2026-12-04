@@ -463,8 +463,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { ...result, finalization });
       }
 
-      const adminIds = new Set(String(process.env.LUCKY_DRAW_ADMIN_IDS ?? '')
-        .split(',').map(value => value.trim()).filter(value => /^\d+$/.test(value)));
       const overrideMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/override$/.exec(pathname);
       if (overrideMatch) {
         if (!adminIds.has(String(viewer.id))) throw new RequestError(403, 'This action is restricted to Lucky Draw administrators.');
