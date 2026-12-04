@@ -113,7 +113,7 @@ function card(draw, viewer) {
     rewards.append(element('span', 'REWARD BREAKDOWN'), element('p', prizeSummary(draw)));
     info.append(deposit, rewards);
     node.append(info);
-  } else {
+  } else if (draw.entry_mode !== 'transfer') {
     node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
   }
   if (draw.cancelled_at !== null) {
