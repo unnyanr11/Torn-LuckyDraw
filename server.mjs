@@ -215,7 +215,8 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             [campaign.id],
           )
           : { rows: [] };
-        const winners = revealed
+        const adminOverrideWindow = isAdmin && campaign.reveal_at != null && now >= Number(campaign.reveal_at) - 86400000 && now < Number(campaign.reveal_at);
+        const winners = revealed || adminOverrideWindow
           ? await db.query(
             'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, payment_reference, paid_at, received_at FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank',
             [campaign.id],
