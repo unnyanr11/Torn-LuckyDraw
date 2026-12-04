@@ -217,9 +217,11 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         campaign.creator_name = hostAccount?.player_name ?? 'Torn player';
         const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
         const isAdmin = Boolean(viewer && adminIds.has(String(viewer.id)));
-        const enrollment = viewer && campaign.entry_mode === 'transfer'
+        // Participation is detected from actual matching transfer activity, not a manual
+        // enrollment click. A matching receipt is recorded when the host syncs Torn logs.
+        const participation = viewer && campaign.entry_mode === 'transfer'
           ? (await db.query(
-            'SELECT 1 FROM torn_lucky_draw.enrollments WHERE campaign_id = $1 AND player_id = $2',
+            'SELECT 1 FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 UNION ALL SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 LIMIT 1',
             [campaign.id, viewer.id],
           )).rows[0] ?? null
           : null;
@@ -274,8 +276,8 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
           : null;
         return send(200, {
-          campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(enrollment),
-          entryToken: isHost || Boolean(enrollment) ? campaign.entry_token : null,
+          campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(participation),
+          entryToken: viewer || isHost ? campaign.entry_token : null,
           isFavorite, activity: activity.rows,
           submissions: submissions.rows, receipts: receipts.rows,
           refunds: refunds.rows, winners: winners.rows, sync,
