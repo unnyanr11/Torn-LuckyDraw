@@ -78,8 +78,9 @@ function card(draw, viewer) {
   node.append(edge);
   node.append(element('h3', draw.title));
   if (draw.description) node.append(element('p', draw.description));
-  node.append(element('p', campaignAudienceLabel(draw)));
-  if (draw.entry_mode === 'transfer') {
+  const isHost = Boolean(viewer && draw.is_creator);
+  if (!isHost) node.append(element('p', campaignAudienceLabel(draw)));
+  if (draw.entry_mode === 'transfer' && !isHost) {
     const verified = Number(draw.verified_entries ?? 0);
     const info = element('div', '');
     info.className = 'campaign-card-info';
@@ -139,11 +140,11 @@ function card(draw, viewer) {
     });
     node.append(enter);
   }
-  const details = element('button', draw.entry_mode === 'transfer' ? 'View rewards & entry instructions' : 'View campaign details');
+  const details = element('button', 'Campaign details');
   details.className = 'primary';
   details.onclick = () => showCampaignDetails(draw, details);
   node.append(details);
-  if (draw.entry_mode === 'transfer' && draw.entry_token) {
+  if (draw.entry_mode === 'transfer' && draw.entry_token && !isHost) {
     const token = element('section', '');
     token.className = 'campaign-entry-code';
     token.append(element('span', 'TORN TRANSFER MESSAGE CODE'));
@@ -251,6 +252,11 @@ async function showCampaignDetails(draw, trigger) {
         : `${campaign.entry_count ?? 0} free entries`,
       campaign.closes_at ? 'Closes ' + new Date(Number(campaign.closes_at)).toLocaleString() : 'Waiting for the minimum entry threshold');
     if (campaign.entry_mode === 'transfer') {
+      detailItem(overview, 'Entry eligibility', campaignAudienceLabel(campaign));
+      if (campaign.audience === 'faction' && campaign.faction_id) {
+        detailItem(overview, 'Required faction ID', String(campaign.faction_id));
+      }
+      detailItem(overview, 'Entry item', `${campaign.entry_item} (Torn item ID: ${campaign.entry_item_id ?? 'not recorded'})`);
       detailItem(overview, 'Entry deposit',
         campaign.deposit_mode === 'range'
           ? `Between ${campaign.quantity_per_ticket} and ${campaign.maximum_deposit} ${campaign.entry_item} per entry`
@@ -261,6 +267,16 @@ async function showCampaignDetails(draw, trigger) {
         `${campaign.minimum_entries} verified entries required${campaign.days_after_threshold ? `; closes ${campaign.days_after_threshold} days after threshold is reached` : ''}`);
       detailItem(overview, 'Winner reveal delay',
         campaign.reveal_delay_hours ? `${campaign.reveal_delay_hours} hours after finalization` : 'Not specified');
+      detailItem(overview, 'Closing policy', campaign.closing_policy || 'Not specified');
+      detailItem(overview, 'Current entry pool', campaign.pool_quantity == null ? 'Not available' : String(campaign.pool_quantity));
+      detailItem(overview, 'Campaign created', campaign.created_at ? new Date(campaign.created_at).toLocaleString() : 'Not available');
+      if (campaign.threshold_reached_at) {
+        detailItem(overview, 'Minimum threshold reached', new Date(Number(campaign.threshold_reached_at)).toLocaleString());
+      }
+      if (campaign.entry_verification) {
+        detailItem(overview, 'Entry verification settings', typeof campaign.entry_verification === 'string'
+          ? campaign.entry_verification : JSON.stringify(campaign.entry_verification, null, 2));
+      }
       if (campaign.max_tickets_per_player) detailItem(overview, 'Entry limit per player', String(campaign.max_tickets_per_player));
       if (campaign.fair_entry_rules) {
         const rules = typeof campaign.fair_entry_rules === 'string'
