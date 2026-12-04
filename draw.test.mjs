@@ -140,15 +140,19 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(storedWinner.player_id, 2);
   assert.equal(storedWinner.prize_item, 'Xanax');
   assert.equal(storedWinner.quantity, 4);
+  const sealedResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
+  const sealedDetails = await sealedResponse.json();
+  assert.equal(sealedDetails.winners.length, 0);
+  assert.equal(sealedDetails.campaign.winner_id, null);
   await postgres.query('UPDATE torn_lucky_draw.campaigns SET reveal_at = $2 WHERE id = $1', [transferCampaign.id, Date.now() - 1]);
   const paid = await post('/api/draws/' + transferCampaign.id + '/winners/1/paid', { reference: 'TORN-PRIZE-001' }, host);
   assert.equal(paid.status, 200);
   const received = await post('/api/draws/' + transferCampaign.id + '/winners/1/received', {}, player);
   assert.equal(received.status, 200);
-  const sealedResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
-  const sealedDetails = await sealedResponse.json();
-  assert.equal(sealedDetails.winners.length, 0);
-  assert.equal(sealedDetails.campaign.winner_id, null);
+  const revealedResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
+  const revealedDetails = await revealedResponse.json();
+  assert.equal(revealedDetails.winners.length, 1);
+  assert.ok(revealedDetails.winners[0].received_at);
   const insufficientResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Insufficient entry campaign', description: '',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
