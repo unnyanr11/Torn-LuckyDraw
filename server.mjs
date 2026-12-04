@@ -315,6 +315,16 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(201, { id, entryToken });
       }
 
+      const syncMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/sync$/.exec(pathname);
+      if (syncMatch) {
+        stage = 'transfer_sync';
+        const result = await syncCampaignPage({
+          database: db, campaignId: syncMatch[1], ownerId: viewer.id,
+          credentialSecret, torn, now,
+        });
+        return send(200, result);
+      }
+
       const match = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(enter|report)$/.exec(pathname);
       if (!match) throw new RequestError(404, 'Page not found.');
       const id = match[1];
