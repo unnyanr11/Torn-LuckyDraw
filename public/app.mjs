@@ -181,15 +181,69 @@ $('logout').onclick = event => act(event.currentTarget, async () => {
   await refresh();
 });
 
+const createForm = $('create');
+const transferOptions = $('transfer-options');
+const updateCreateMode = () => {
+  const transfer = createForm.elements.entryMode.value === 'transfer';
+  transferOptions.hidden = !transfer;
+  for (const control of transferOptions.querySelectorAll('input, select, textarea')) {
+    control.disabled = !transfer;
+  }
+  createForm.elements.closes.disabled = transfer;
+  createForm.elements.closes.required = !transfer;
+  $('closing-date-field').hidden = transfer;
+  const ranged = transfer && createForm.elements.depositMode.value === 'range';
+  $('maximum-deposit-field').hidden = !ranged;
+  createForm.elements.maximumDeposit.disabled = !ranged;
+  createForm.elements.maximumDeposit.required = ranged;
+};
+createForm.elements.entryMode.addEventListener('change', updateCreateMode);
+createForm.elements.depositMode.addEventListener('change', updateCreateMode);
+updateCreateMode();
+
 $('create').onsubmit = event => {
   event.preventDefault();
   const form = event.currentTarget;
   const { title, description, closes } = form.elements;
   void act(event.submitter, async () => {
-    await request('/api/draws', { title: title.value, description: description.value, closesAt: new Date(closes.value).valueOf() });
+    let body = { title: title.value, description: description.value };
+    if (form.elements.entryMode.value === 'transfer') {
+      const prizeMode = form.elements.prizeMode.value;
+      const rawTiers = form.elements.prizeTiers.value.split(/[,,\\s]+/).map(value => value.trim()).filter(Boolean);
+      let prizes;
+      if (prizeMode === 'pool') {
+        prizes = rawTiers.map(percentage => ({ percentage: Number(percentage) }));
+      } else {
+        prizes = rawTiers.map(value => {
+          const split = value.lastIndexOf(':');
+          if (split < 1) throw new Error('Use Item:Quantity for each fixed prize tier.');
+          return { item: value.slice(0, split).trim(), quantity: Number(value.slice(split + 1).trim()) };
+        });
+      }
+      body = {
+        ...body,
+        entryMode: 'transfer',
+        audience: form.elements.audience.value,
+        entryItem: form.elements.entryItem.value.trim(),
+        quantityPerTicket: Number(form.elements.quantityPerTicket.value),
+        depositMode: form.elements.depositMode.value,
+        maximumDeposit: Number(form.elements.maximumDeposit.value),
+        minimumEntries: Number(form.elements.minimumEntries.value),
+        daysAfterThreshold: Number(form.elements.daysAfterThreshold.value),
+        revealDelayHours: Number(form.elements.revealDelayHours.value),
+        prizeMode,
+        prizes,
+      };
+    } else {
+      body.closesAt = new Date(closes.value).valueOf();
+    }
+    const created = await request('/api/draws', body);
     form.reset();
+    updateCreateMode();
     dialog.close();
-    status('Draw created.');
+    status(created.entryToken
+      ? 'Campaign created. Include this exact token in each Torn transfer message: ' + created.entryToken
+      : 'Draw created.');
     await refresh();
   }, message => { $('create-status').textContent = message; });
 };
