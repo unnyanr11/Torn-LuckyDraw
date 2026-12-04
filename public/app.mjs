@@ -178,10 +178,6 @@ async function showCampaignDetails(draw, trigger) {
             : `Tier ${index + 1}: ${prize.quantity} × ${prize.item}`;
           list.append(element('li', label));
         }
-        if (campaign.prize_mode === 'pool') {
-          const allocated = prizeRows.reduce((sum, prize) => sum + Number(prize.percentage || 0), 0);
-          if (allocated < 100) list.append(element('li', `${Number((100 - allocated).toFixed(2))}% unallocated`));
-        }
         prizes.append(list);
       } else {
         prizes.append(element('p', 'Prize details not provided.'));
