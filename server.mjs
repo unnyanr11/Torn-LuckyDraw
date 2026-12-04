@@ -8,6 +8,7 @@ const expiry = 12 * 60 * 60 * 1000;
 const loadAssets = () => new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
+  ['/motion.mjs', ['motion.mjs', 'text/javascript; charset=utf-8']],
   ['/draw-invitation.mjs', ['draw-invitation.mjs', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ].map(([route, [name, type]]) => [route, [readFileSync(new URL('./public/' + name, import.meta.url)), type]]));
@@ -80,7 +81,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   }
 
   const handler = async (req, res) => {
-    res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const send = (status, body) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });

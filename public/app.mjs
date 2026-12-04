@@ -1,9 +1,15 @@
+import { enter, installMotion, moveIndicator, openDialog } from './motion.mjs';
 import { drawInvitation, drawInvitationLink } from './draw-invitation.mjs';
 
 const $ = id => document.getElementById(id);
 const invitation = drawInvitation(location.href);
 const status = message => { $('status').textContent = message; };
 let revision = 0;
+let currentViewer;
+let currentCampaigns;
+let filter = 'all';
+const filters = [...document.querySelectorAll('[data-filter]')];
+const dialog = $('host');
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -20,24 +26,32 @@ function element(tag, value) {
   return node;
 }
 
-async function act(button, task) {
+async function act(button, task, report = status) {
   button.disabled = true;
-  status('');
-  try { await task(); } catch (error) { status(error.message); }
+  report('');
+  try { await task(); } catch (error) { report(error.message); }
   finally { button.disabled = false; }
 }
 
 function card(draw, viewer) {
   const node = element('article', '');
+  node.className = 'surface draw-card';
+  const edge = element('span', '');
+  edge.className = 'light-edge';
+  edge.setAttribute('aria-hidden', 'true');
+  node.append(edge);
   node.append(element('h3', draw.title));
   if (draw.description) node.append(element('p', draw.description));
   node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
   if (draw.drawn_at !== null) {
-    node.append(element('p', draw.winner_id ? `Winner: ${draw.winner_name} [${draw.winner_id}]` : 'Closed with no entries.'));
+    const result = element('p', draw.winner_id ? `Winner: ${draw.winner_name} [${draw.winner_id}]` : 'Closed with no entries.');
+    result.className = 'result';
+    node.append(result);
   } else if (draw.entered) {
     node.append(element('p', 'Your entry is confirmed.'));
   } else if (viewer && !draw.is_creator && draw.closes_at > Date.now()) {
     const enter = element('button', 'Enter free');
+    enter.className = 'primary';
     enter.onclick = () => act(enter, async () => {
       await request('/api/draws/' + draw.id + '/enter', {});
       status('Your entry is confirmed.');
@@ -47,9 +61,7 @@ function card(draw, viewer) {
   }
   const link = element('a', 'Shareable draw link');
   link.href = drawInvitationLink(location.href, draw.id);
-  const share = element('p', '');
-  share.append(link);
-  node.append(share);
+  node.append(link);
   return node;
 }
 
@@ -57,13 +69,47 @@ async function refresh() {
   const requested = ++revision;
   const { viewer, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');
   if (requested !== revision) return;
-  $('login').hidden = Boolean(viewer);
+  $('signin').hidden = Boolean(viewer);
   $('account').hidden = !viewer;
-  $('host').hidden = !viewer;
-  $('player').textContent = viewer ? `Signed in as ${viewer.name} [${viewer.id}]` : '';
-  const ordered = [...campaigns].sort((a, b) => Number(b.id === invitation) - Number(a.id === invitation));
-  $('draws').replaceChildren(...(ordered.length ? ordered.map(draw => card(draw, viewer)) : [element('p', 'No draws yet.')]));
+  $('open-create').hidden = !viewer;
+  $('player').textContent = viewer ? viewer.name + ' [' + viewer.id + ']' : '';
+  currentViewer = viewer;
+  currentCampaigns = campaigns;
+  renderDraws();
 }
+
+function renderDraws() {
+  if (!currentCampaigns) return;
+  const now = Date.now();
+  const ordered = currentCampaigns.filter(draw => {
+    const open = draw.drawn_at === null && draw.closes_at > now;
+    return filter === 'all' || (filter === 'open' ? open : !open);
+  }).sort((a, b) => Number(b.id === invitation) - Number(a.id === invitation));
+  const cards = ordered.map(draw => card(draw, currentViewer));
+  const empty = element('p', filter === 'all' ? 'No draws yet.' : 'No ' + filter + ' draws.');
+  empty.className = 'empty';
+  $('draws').replaceChildren(...(cards.length ? cards : [empty]));
+  enter(cards.slice(0, 10));
+}
+
+filters.forEach(button => button.addEventListener('click', () => {
+  if (filter === button.dataset.filter) return;
+  filter = button.dataset.filter;
+  filters.forEach(option => option.setAttribute('aria-pressed', String(option === button)));
+  moveIndicator($('indicator'), button);
+  renderDraws();
+}));
+function alignFilter() {
+  moveIndicator($('indicator'), filters.find(button => button.dataset.filter === filter));
+}
+alignFilter();
+window.addEventListener('resize', alignFilter, { passive: true });
+installMotion();
+$('open-create').onclick = event => {
+  $('create-status').textContent = '';
+  openDialog(dialog, event.currentTarget);
+};
+$('close-create').onclick = () => dialog.close();
 
 $('login').onsubmit = event => {
   event.preventDefault();
@@ -85,8 +131,12 @@ $('create').onsubmit = event => {
   void act(event.submitter, async () => {
     await request('/api/draws', { title: title.value, description: description.value, closesAt: new Date(closes.value).valueOf() });
     form.reset();
+    dialog.close();
     status('Draw created.');
     await refresh();
-  });
+  }, message => { $('create-status').textContent = message; });
 };
-refresh().catch(error => status(error.message));
+refresh().catch(error => {
+  status(error.message);
+  $('draws').replaceChildren();
+});
