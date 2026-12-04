@@ -166,8 +166,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               c.deposit_mode, c.maximum_deposit, c.minimum_entries, c.days_after_threshold,
               c.threshold_reached_at, c.closing_policy, c.reveal_at, c.reveal_delay_hours,
               c.cancelled_at, c.cancellation_reason, c.pool_quantity, c.fair_entry_rules,
-              c.creator_id,
+              c.creator_id, c.paused_at,
               coalesce(host.player_name, 'Torn player') AS creator_name,
+              EXISTS(SELECT 1 FROM torn_lucky_draw.favorites f WHERE f.campaign_id = c.id AND f.player_id = $1) AS is_favorite,
               coalesce(c.creator_id = $1, false) AS is_creator,
               (SELECT count(*) FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id) AS entry_count,
               (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'approved') AS verified_entries,
@@ -175,10 +176,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               EXISTS(SELECT 1 FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id AND e.player_id = $1) AS entered
             FROM torn_lucky_draw.campaigns c
             LEFT JOIN LATERAL (
-              SELECT s.player_name
-              FROM torn_lucky_draw.sessions s
-              WHERE s.player_id = c.creator_id
-              ORDER BY s.expires_at DESC
+              SELECT a.player_name
+              FROM torn_lucky_draw.accounts a
+              WHERE a.player_id = c.creator_id
               LIMIT 1
             ) host ON true
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
@@ -198,11 +198,18 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           SELECT
             (SELECT count(*) FROM torn_lucky_draw.entries WHERE campaign_id = $1)::integer AS entry_count,
             (SELECT count(*) FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved')::integer AS verified_entries,
-            (SELECT count(*) FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state = 'awaiting_eligibility')::integer AS pending_entries
+            (SELECT count(*) FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state = 'awaiting_eligibility')::integer AS pending_entries,
+            (SELECT count(*) FROM torn_lucky_draw.enrollments WHERE campaign_id = $1)::integer AS participant_count,
+            (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.drawn_at IS NOT NULL)::integer AS host_completed_campaigns,
+            (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.cancelled_at IS NOT NULL)::integer AS host_cancelled_campaigns
+          FROM torn_lucky_draw.campaigns c WHERE c.id = $1
         `, [campaign.id]);
         campaign.entry_count = stats.entry_count;
         campaign.verified_entries = stats.verified_entries;
         campaign.pending_entries = stats.pending_entries;
+        campaign.participant_count = stats.participant_count;
+        campaign.host_completed_campaigns = stats.host_completed_campaigns;
+        campaign.host_cancelled_campaigns = stats.host_cancelled_campaigns;
         const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
         const isAdmin = Boolean(viewer && adminIds.has(String(viewer.id)));
         const enrollment = viewer && campaign.entry_mode === 'transfer'
@@ -215,9 +222,20 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const publicCampaign = { ...campaign };
         delete publicCampaign.entry_token;
         if (!revealed) {
+          delete publicCampaign.winner_seed;
           publicCampaign.winner_id = null;
           publicCampaign.winner_name = null;
         }
+        const isFavorite = Boolean(viewer && (await db.query(
+          'SELECT 1 FROM torn_lucky_draw.favorites WHERE campaign_id = $1 AND player_id = $2',
+          [campaign.id, viewer.id],
+        )).rows[0]);
+        const activity = await db.query(
+          isHost
+            ? 'SELECT event_type, visibility, payload, created_at FROM torn_lucky_draw.campaign_events WHERE campaign_id = $1 AND visibility IN (\'public\', \'host\') ORDER BY created_at DESC, id DESC LIMIT 100'
+            : 'SELECT event_type, visibility, payload, created_at FROM torn_lucky_draw.campaign_events WHERE campaign_id = $1 AND visibility = \'public\' ORDER BY created_at DESC, id DESC LIMIT 50',
+          [campaign.id],
+        );
         const submissions = viewer
           ? await db.query(
             isHost || isAdmin
@@ -253,6 +271,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, {
           campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(enrollment),
           entryToken: isHost || Boolean(enrollment) ? campaign.entry_token : null,
+          isFavorite, activity: activity.rows,
           submissions: submissions.rows, receipts: receipts.rows,
           refunds: refunds.rows, winners: winners.rows, sync,
         });
@@ -458,6 +477,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         if (!campaign) throw new RequestError(404, 'Campaign not found.');
         if (campaign.entry_mode !== 'transfer') throw new RequestError(400, 'Only transfer campaigns use enrollment.');
         if (String(campaign.creator_id) === String(viewer.id)) throw new RequestError(403, 'Hosts cannot enroll in their own campaigns.');
+        if (campaign.paused_at != null) throw new RequestError(409, 'This campaign is temporarily paused by its host.');
         if (campaign.cancelled_at !== null || campaign.drawn_at !== null || (campaign.closes_at !== null && Number(campaign.closes_at) <= now)) {
           throw new RequestError(409, 'Enrollment is closed.');
         }
@@ -474,12 +494,20 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             verified_level = EXCLUDED.verified_level,
             verified_faction_id = EXCLUDED.verified_faction_id
         `, [campaign.id, viewer.id, viewer.name, now, eligibility.level, eligibility.factionId]);
+        await db.query(
+          'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+          [campaign.id, viewer.id, 'player_enrolled', 'participant', JSON.stringify({ playerName: viewer.name }), now],
+        );
         return send(200, { enrolled: true, entryToken: campaign.entry_token });
       }
 
       const syncMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/sync$/.exec(pathname);
       if (syncMatch) {
         stage = 'transfer_sync';
+        const { rows: [syncCampaign] } = await db.query('SELECT creator_id, paused_at FROM torn_lucky_draw.campaigns WHERE id = $1', [syncMatch[1]]);
+        if (!syncCampaign) throw new RequestError(404, 'Campaign not found.');
+        if (String(syncCampaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can synchronize this campaign.');
+        if (syncCampaign.paused_at != null) throw new RequestError(409, 'Resume the campaign before synchronizing transfers.');
         const result = await syncCampaignPage({
           database: db, campaignId: syncMatch[1], ownerId: viewer.id,
           credentialSecret, torn, now,
