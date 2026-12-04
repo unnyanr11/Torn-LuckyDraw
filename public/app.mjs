@@ -237,8 +237,45 @@ async function showCampaignDetails(draw, trigger) {
     root.replaceChildren();
     root.classList.toggle('campaign-details-host', Boolean(data.isHost));
     const overview = detailSection(root, 'Campaign overview');
+    const hostRow = element('div', '');
+    hostRow.className = 'campaign-host-summary';
+    hostRow.append(element('span', 'Hosted by'));
+    const hostProfile = element('a', `${campaign.creator_name || 'Torn player'} [${campaign.creator_id}]`);
+    hostProfile.href = 'https://www.torn.com/profiles.php?XID=' + encodeURIComponent(campaign.creator_id);
+    hostProfile.target = '_blank';
+    hostProfile.rel = 'noopener noreferrer';
+    hostRow.append(hostProfile);
+    overview.append(hostRow);
+    if (Number.isFinite(Number(campaign.host_completed_campaigns))) {
+      detailItem(overview, 'Host history', `${campaign.host_completed_campaigns} completed campaigns · ${campaign.host_cancelled_campaigns || 0} cancelled`);
+    }
+    const statusText = campaign.cancelled_at ? 'Cancelled'
+      : campaign.drawn_at ? 'Finalized'
+        : campaign.paused_at != null ? 'Paused by host'
+          : campaign.closes_at && Number(campaign.closes_at) <= Date.now() ? 'Closing'
+            : campaign.entry_mode === 'transfer' && campaign.threshold_reached_at ? 'Minimum reached' : 'Open';
+    const stateBadge = element('span', statusText);
+    stateBadge.className = 'campaign-state-badge state-' + statusText.toLowerCase().replaceAll(' ', '-');
+    overview.append(stateBadge);
+    if (campaign.entry_mode === 'transfer') {
+      const total = Number(campaign.verified_entries || 0);
+      const required = Math.max(1, Number(campaign.minimum_entries || 1));
+      const progress = element('div', '');
+      progress.className = 'campaign-progress campaign-details-progress';
+      const meta = element('div', '');
+      meta.className = 'campaign-progress-meta';
+      meta.append(element('strong', `${total} / ${required} verified entries`));
+      meta.append(element('span', `${Math.min(100, Math.round(total / required * 100))}%`));
+      const track = element('div', '');
+      track.className = 'campaign-progress-track';
+      const fill = element('span', '');
+      fill.style.width = Math.min(100, total / required * 100) + '%';
+      track.append(fill);
+      progress.append(meta, track);
+      overview.append(progress);
+      detailItem(overview, 'Participants', String(campaign.participant_count ?? 0));
+    }
     detailItem(overview, campaign.title, campaign.description || 'No description provided.');
-    detailItem(overview, 'Eligibility', campaignAudienceLabel(campaign));
     if (campaign.entry_mode === 'transfer') {
       detailItem(overview, 'Entry requirement',
         `${campaign.quantity_per_ticket} ${campaign.entry_item} per entry${campaign.deposit_mode === 'range' && campaign.maximum_deposit ? ` (up to ${campaign.maximum_deposit})` : ''}`);
@@ -304,6 +341,31 @@ async function showCampaignDetails(draw, trigger) {
       const tokenNotice = detailSection(root, 'Entry message code');
       tokenNotice.append(element('p', 'Enroll in this campaign first. Your unique transfer message code will appear here immediately after enrollment.'));
     }
+    if (data.activity?.length) {
+      const activitySection = detailSection(root, 'Campaign activity');
+      const timeline = element('ol', '');
+      timeline.className = 'campaign-activity-timeline';
+      const labels = {
+        campaign_created: 'Campaign created',
+        player_enrolled: 'A player enrolled',
+        entry_verified: 'Entry verified',
+        campaign_paused: 'Campaign paused by host',
+        campaign_resumed: 'Campaign resumed by host',
+      };
+      for (const event of data.activity) {
+        const item = element('li', '');
+        const payload = event.payload || {};
+        const detail = event.event_type === 'entry_verified'
+          ? `${payload.playerName || 'Player'} · ${payload.quantity || ''} ${payload.item || ''}`
+          : event.event_type === 'player_enrolled' ? (payload.playerName || 'Player enrolled') : '';
+        item.append(element('strong', labels[event.event_type] || event.event_type.replaceAll('_', ' ')));
+        if (detail) item.append(element('p', detail));
+        item.append(element('time', displayDate(event.created_at)));
+        timeline.append(item);
+      }
+      activitySection.append(timeline);
+    }
+
     if (data.isHost && data.sync) {
       detailItem(overview, 'Log sync', data.sync.checked_through
         ? 'Checked through ' + displayDate(data.sync.checked_through)
@@ -360,7 +422,15 @@ async function showCampaignDetails(draw, trigger) {
     }
     if (data.isHost && campaign.entry_mode === 'transfer' && campaign.drawn_at === null && campaign.cancelled_at === null) {
       const actions = detailSection(root, 'Host actions');
+      const pause = element('button', campaign.paused_at != null ? 'Resume campaign' : 'Pause campaign');
+      pause.className = 'secondary';
+      pause.onclick = () => act(pause, async () => {
+        await request('/api/draws/' + encodeURIComponent(draw.id) + (campaign.paused_at != null ? '/resume' : '/pause'), {});
+        await showCampaignDetails(draw, trigger);
+        await refresh();
+      });
       const sync = element('button', 'Sync received transfers');
+      sync.disabled = campaign.paused_at != null;
       sync.className = 'secondary';
       sync.onclick = () => act(sync, async () => {
         const result = await request('/api/draws/' + draw.id + '/sync', {});
@@ -379,7 +449,7 @@ async function showCampaignDetails(draw, trigger) {
           await refresh();
         });
       };
-      actions.append(sync, cancel);
+      actions.append(pause, sync, cancel);
     }
     if (data.submissions?.length) {
       const submissions = detailSection(root, data.isHost ? 'Verified entries' : 'Your entries');
