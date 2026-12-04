@@ -15,8 +15,11 @@ async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    const message = data?.error ?? 'The Lucky Draw server could not answer this request.';
+    throw new Error(data?.reference ? message + ' Reference ' + data.reference : message);
+  }
   return data;
 }
 
@@ -133,8 +136,10 @@ $('register').onsubmit = event => {
     await request('/api/register', body);
     form.reset();
     showRegistration(false);
-    await refresh();
     status('Account created.');
+    try { await refresh(); } catch (error) {
+      status('Account created. ' + error.message);
+    }
   });
 };
 

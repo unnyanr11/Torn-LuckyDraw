@@ -88,6 +88,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       res.end(JSON.stringify(body));
     };
 
+    let stage = 'routing';
     try {
       const url = new URL(req.url, origin);
       const { pathname } = url;
@@ -102,12 +103,14 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       const now = Date.now();
       const token = /(?:^|;\s*)draw_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       const tokenHash = token ? digest(token) : null;
+      stage = 'session_lookup';
       const viewer = tokenHash ? (await db.query(
         'SELECT player_id::double precision AS id, player_name AS name FROM torn_lucky_draw.sessions s WHERE token_hash = $1 AND expires_at > $2 AND EXISTS (SELECT 1 FROM torn_lucky_draw.accounts a WHERE a.player_id = s.player_id)',
         [tokenHash, now],
       )).rows[0] ?? null : null;
 
       if (req.method === 'GET' && pathname === '/api/draws') {
+        stage = 'draw_list';
         await processDue(now);
         const { rows } = await db.query(`
           SELECT row_to_json(draw) AS campaign FROM (
@@ -123,10 +126,12 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       }
 
       if (req.method !== 'POST') throw new RequestError(404, 'Page not found.');
+      stage = 'request_body';
       const body = await readJson(req);
       if (pathname === '/api/login' || pathname === '/api/register') {
         const registering = pathname === '/api/register';
-        const client = digest(req.socket.remoteAddress ?? '');
+        const client = digest(req.socket?.remoteAddress ?? '');
+        stage = 'login_rate_limit';
         await db.query('DELETE FROM torn_lucky_draw.login_limits WHERE expires_at <= $1', [now]);
         const { rowCount: allowed } = await db.query(`
           INSERT INTO torn_lucky_draw.login_limits AS limits (client, attempts, expires_at) VALUES ($1, 1, $2)
@@ -146,6 +151,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         )) {
           throw new RequestError(400, 'Use the Torn name and player ID that belong to this API key.');
         }
+        stage = registering ? 'account_registration' : 'account_signin';
         const nextToken = randomBytes(32).toString('hex');
         await db.transaction(async tx => {
           const account = registering
@@ -210,8 +216,19 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       return send(200, { entered: true });
     } catch (error) {
       if (error instanceof RequestError) return send(error.status, { error: error.message });
-      console.error('Unexpected request failure.');
-      if (!res.headersSent) send(500, { error: 'Something went wrong. Try again.' });
+      const reference = randomUUID();
+      const code = [error?.code, error?.cause?.code].find(value =>
+        typeof value === 'string' && /^[A-Z0-9_]{2,40}$/.test(value),
+      ) ?? 'UNKNOWN';
+      console.error('Lucky Draw request failed', { reference, stage, code });
+      if (res.headersSent) return;
+      if (['42P01', '42703', '3F000', '42501'].includes(code)) {
+        return send(503, { error: 'Lucky Draw database setup is incomplete.', reference });
+      }
+      if (['session_lookup', 'draw_list', 'login_rate_limit', 'account_registration', 'account_signin'].includes(stage)) {
+        return send(503, { error: 'Could not complete the request because the Lucky Draw database is unavailable.', reference });
+      }
+      return send(500, { error: 'Something went wrong. Try again.', reference });
     }
   };
   handler.processDue = processDue;
