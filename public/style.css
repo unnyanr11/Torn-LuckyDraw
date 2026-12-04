@@ -154,6 +154,7 @@ dialog form button { justify-self: start; }
 .prize-tier-rows { display: grid; gap: .55rem; }
 .prize-tier-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; padding: .65rem; border: 1px solid #ffffff18; border-radius: 9px; background: #ffffff05; }
 .prize-tier-row:has([data-prize-item]) { grid-template-columns: minmax(0, 1fr) 100px auto; }
+.prize-tier-row input { min-height: 40px; }
 .prize-tier-row label { min-width: 0; }
 .prize-tier-row select { min-height: 40px; }
 .remove-tier { min-height: 40px; white-space: nowrap; }
