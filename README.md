@@ -22,3 +22,7 @@ Start with `npm start`. A long-running Node process checks for due draws and als
 Entries are recorded on the site after Torn API-key sign-in. Players enter without sending items or currency. Prize delivery, if any, happens separately from the site.
 
 Run `npm test` for integration checks with embedded PostgreSQL and a simulated Torn API.
+
+## Deploy on Vercel
+
+Import the repository with the **Other** framework preset. Add the same production environment variables above in Vercel, including the current LuckyDraw connection string. Use the public site origin for `PUBLIC_ORIGIN` if the site uses a custom domain. Redeploy after changing variables. The static page loads independently, and a Node.js Function handles the API. On Vercel, draws are finalized when someone loads the draws list after the closing time.

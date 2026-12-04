@@ -5,7 +5,7 @@ import { tornGet } from './torn.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const expiry = 12 * 60 * 60 * 1000;
-const assets = new Map([
+const loadAssets = () => new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
   ['/draw-invitation.mjs', ['draw-invitation.mjs', 'text/javascript; charset=utf-8']],
@@ -56,7 +56,8 @@ export async function verifyTornIdentity(key, fetcher = fetch) {
   return { id, name };
 }
 
-export function createApp({ database: db, origin, hostId, verify = verifyTornIdentity }) {
+export function createRequestHandler({ database: db, origin, hostId, verify = verifyTornIdentity, serveAssets = false }) {
+  const assets = serveAssets ? loadAssets() : new Map();
   const cookie = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
 
   async function processDue(now = Date.now()) {
@@ -78,15 +79,7 @@ export function createApp({ database: db, origin, hostId, verify = verifyTornIde
     });
   }
 
-  let processing = false;
-  const interval = setInterval(async () => {
-    if (processing) return;
-    processing = true;
-    try { await processDue(); } catch { console.error('Could not process scheduled draws.'); }
-    finally { processing = false; }
-  }, 5000).unref();
-
-  const server = createServer(async (req, res) => {
+  const handler = async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const send = (status, body) => {
@@ -198,7 +191,22 @@ export function createApp({ database: db, origin, hostId, verify = verifyTornIde
       console.error('Unexpected request failure.');
       if (!res.headersSent) send(500, { error: 'Something went wrong. Try again.' });
     }
-  });
+  };
+  handler.processDue = processDue;
+  return handler;
+}
+
+export function createApp(options) {
+  const handler = createRequestHandler({ ...options, serveAssets: true });
+  const server = createServer(handler);
+  let processing = false;
+  const interval = setInterval(async () => {
+    if (processing) return;
+    processing = true;
+    try { await handler.processDue(); } catch { console.error('Could not process scheduled draws.'); }
+    finally { processing = false; }
+  }, 5000).unref();
+
   server.on('close', () => clearInterval(interval));
   return server;
 }
