@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { createApp, verifyTornIdentity } from './server.mjs';
 import { drawInvitation, drawInvitationLink } from './public/draw-invitation.mjs';
+import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 
 test('Torn identity verification checks the player against the key owner', async () => {
   const key = 'abcd1234abcd1234';
@@ -79,8 +80,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   const transfer = await post('/api/draws', {
     entryMode: 'transfer', title: 'Verified transfer campaign', description: 'Token-based entry',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 2,
-    prizeMode: 'pool', prizes: [{ percentage: 45 }, { percentage: 20 }, { percentage: 10 }],
-    depositMode: 'fixed', minimumEntries: 20, daysAfterThreshold: 7, revealDelayHours: 48,
+    prizeMode: 'pool', prizes: [{ percentage: 45 }],
+    depositMode: 'fixed', minimumEntries: 1, daysAfterThreshold: 7, revealDelayHours: 48,
   }, host);
   assert.equal(transfer.status, 201);
   const transferCampaign = await transfer.json();
@@ -94,7 +95,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(storedTransfer.closes_at, null);
   assert.equal(storedTransfer.entry_token, transferCampaign.entryToken);
   assert.equal(storedTransfer.entry_item_id, 206);
-  assert.equal(storedTransfer.minimum_entries, 20);
+  assert.equal(storedTransfer.minimum_entries, 1);
   assert.equal(storedTransfer.reveal_delay_hours, 48);
   const { rows: syncRows } = await postgres.query(
     'SELECT owner_player_id FROM torn_lucky_draw.sync_state WHERE campaign_id = $1',
@@ -117,6 +118,21 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(submission.player_id, 2);
   assert.equal(submission.quantity, 2);
   assert.equal(submission.status, 'approved');
+  const closedAt = Date.now() - 1000;
+  await postgres.query('UPDATE torn_lucky_draw.campaigns SET closes_at = $2 WHERE id = $1', [transferCampaign.id, closedAt]);
+  await postgres.query(
+    'UPDATE torn_lucky_draw.sync_state SET checked_through = $2, has_more = false WHERE campaign_id = $1',
+    [transferCampaign.id, Math.floor(Date.now() / 1000) + 1],
+  );
+  const finalized = await finalizeTransferCampaign(database, transferCampaign.id, Date.now());
+  assert.equal(finalized.state, 'drawn');
+  const { rows: [storedWinner] } = await postgres.query(
+    'SELECT player_id, prize_item, quantity FROM torn_lucky_draw.winners WHERE campaign_id = $1',
+    [transferCampaign.id],
+  );
+  assert.equal(storedWinner.player_id, 2);
+  assert.equal(storedWinner.prize_item, 'Xanax');
+  assert.equal(storedWinner.quantity, 0);
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
