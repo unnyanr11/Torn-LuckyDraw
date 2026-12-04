@@ -161,6 +161,60 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { viewer, campaigns: rows.map(row => row.campaign) });
       }
 
+      const detailsMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(pathname);
+      if (req.method === 'GET' && detailsMatch) {
+        const { rows: [campaign] } = await db.query(
+          'SELECT * FROM torn_lucky_draw.campaigns WHERE id = $1',
+          [detailsMatch[1]],
+        );
+        if (!campaign) throw new RequestError(404, 'Draw not found.');
+        const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
+        const revealed = campaign.entry_mode !== 'transfer' || (campaign.reveal_at != null && Number(campaign.reveal_at) <= now);
+        const publicCampaign = { ...campaign };
+        delete publicCampaign.entry_token;
+        if (!revealed) {
+          publicCampaign.winner_id = null;
+          publicCampaign.winner_name = null;
+        }
+        const submissions = viewer
+          ? await db.query(
+            isHost
+              ? 'SELECT id, player_id, player_name, quantity, tickets, status, review_note, created_at, verified_level, verified_faction_id FROM torn_lucky_draw.submissions WHERE campaign_id = $1 ORDER BY created_at, id'
+              : 'SELECT id, player_id, player_name, quantity, tickets, status, created_at FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 ORDER BY created_at, id',
+            isHost ? [campaign.id] : [campaign.id, viewer.id],
+          )
+          : { rows: [] };
+        const receipts = viewer
+          ? await db.query(
+            isHost
+              ? 'SELECT log_id, sender_player_id, received_at, kind, assets, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 ORDER BY received_at DESC, log_id LIMIT 200'
+              : 'SELECT log_id, sender_player_id, received_at, kind, assets, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY received_at DESC, log_id LIMIT 100',
+            isHost ? [campaign.id] : [campaign.id, viewer.id],
+          )
+          : { rows: [] };
+        const refunds = isHost
+          ? await db.query(
+            'SELECT log_id, sender_player_id, kind, assets, reason, refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id',
+            [campaign.id],
+          )
+          : { rows: [] };
+        const winners = revealed
+          ? await db.query(
+            'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, payment_reference, paid_at, received_at FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank',
+            [campaign.id],
+          )
+          : { rows: [] };
+        const sync = isHost
+          ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
+          : null;
+        return send(200, {
+          campaign: publicCampaign, isHost,
+          entryToken: isHost ? campaign.entry_token : undefined,
+          submissions: submissions.rows, receipts: receipts.rows,
+          refunds: refunds.rows, winners: winners.rows, sync,
+        });
+      }
+
       if (req.method !== 'POST') throw new RequestError(404, 'Page not found.');
       stage = 'request_body';
       const body = await readJson(req);
