@@ -241,9 +241,11 @@ async function showCampaignDetails(draw, trigger) {
         const signIn = element('button', 'Sign in to enroll');
         signIn.className = 'primary enrollment-action';
         signIn.onclick = () => {
+          const dialog = $('signin-dialog');
           $('signin').hidden = false;
-          $('signin').scrollIntoView({ behavior: 'smooth', block: 'center' });
-          $('login')?.querySelector('input[name="key"]')?.focus({ preventScroll: true });
+          showRegistration(false);
+          if (dialog && !dialog.open) dialog.showModal();
+          requestAnimationFrame(() => $('login')?.querySelector('input[name="key"]')?.focus({ preventScroll: true }));
         };
         enrollment.append(signIn);
       } else {
@@ -451,6 +453,7 @@ async function refresh() {
   $('open-create').hidden = !viewer;
   $('player').textContent = viewer ? viewer.name + ' [' + viewer.id + ']' : '';
   currentViewer = viewer;
+  if (viewer && $('signin-dialog')?.open) $('signin-dialog').close();
   currentCampaigns = campaigns;
   renderDraws();
   if (isCampaignPage) {
@@ -530,6 +533,10 @@ function showRegistration(registering) {
 }
 $('show-register').onclick = () => showRegistration(true);
 $('show-login').onclick = () => showRegistration(false);
+$('close-signin').onclick = () => $('signin-dialog').close();
+$('signin-dialog').addEventListener('click', event => {
+  if (event.target === $('signin-dialog')) $('signin-dialog').close();
+});
 $('register').onsubmit = event => {
   event.preventDefault();
   const form = event.currentTarget;
