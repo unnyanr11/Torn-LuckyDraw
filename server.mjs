@@ -362,7 +362,18 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       });
       return send(200, { entered: true });
     } catch (error) {
-      if (error instanceof RequestError) return send(error.status, { error: error.message });
+      if (error instanceof RequestError || Number.isInteger(error?.status)) {
+        return send(error.status, { error: error.message });
+      }
+      if (stage === 'transfer_sync') {
+        if ([7, 16].includes(error?.code)) {
+          return send(403, { error: 'The host Torn key needs access to received money/item logs and Torn item data.' });
+        }
+        if ([5, 8, 14].includes(error?.code)) {
+          return send(429, { error: 'Torn request quota reached. Wait before syncing again.' });
+        }
+        return send(503, { error: 'Could not sync received transfers. Check the host key and retry.' });
+      }
       const reference = randomUUID();
       const code = [error?.code, error?.cause?.code].find(value =>
         typeof value === 'string' && /^[A-Z0-9_]{2,40}$/.test(value),
