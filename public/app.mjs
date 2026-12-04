@@ -209,7 +209,7 @@ $('create').onsubmit = event => {
     let body = { title: title.value, description: description.value };
     if (form.elements.entryMode.value === 'transfer') {
       const prizeMode = form.elements.prizeMode.value;
-      const rawTiers = form.elements.prizeTiers.value.split(/[,,\\s]+/).map(value => value.trim()).filter(Boolean);
+      const rawTiers = form.elements.prizeTiers.value.split(/[,\s]+/).map(value => value.trim()).filter(Boolean);
       let prizes;
       if (prizeMode === 'pool') {
         prizes = rawTiers.map(percentage => ({ percentage: Number(percentage) }));
