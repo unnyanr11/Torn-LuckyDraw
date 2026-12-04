@@ -115,8 +115,15 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const { rows } = await db.query(`
           SELECT row_to_json(draw) AS campaign FROM (
             SELECT c.id, c.title, c.description, c.closes_at, c.drawn_at, c.winner_id, c.winner_name,
+              c.entry_mode, c.audience, c.faction_id, c.entry_item, c.quantity_per_ticket,
+              c.max_tickets_per_player, c.prize_mode, c.prizes, c.deposit_mode,
+              c.maximum_deposit, c.minimum_entries, c.days_after_threshold,
+              c.threshold_reached_at, c.closing_policy, c.reveal_at, c.reveal_delay_hours,
+              c.cancelled_at, c.pool_quantity,
               coalesce(c.creator_id = $1, false) AS is_creator,
               (SELECT count(*) FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id) AS entry_count,
+              (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'approved') AS verified_entries,
+              (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'pending') AS pending_entries,
               EXISTS(SELECT 1 FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id AND e.player_id = $1) AS entered
             FROM torn_lucky_draw.campaigns c
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
