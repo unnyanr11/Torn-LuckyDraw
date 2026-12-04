@@ -487,3 +487,65 @@ dialog form button { justify-self: start; }
   min-height: 42px;
   padding-inline: 1rem;
 }
+
+
+/* Dedicated campaign page. Session state is supplied by the same secure
+   same-origin session cookie used on the main Lucky Draw page. */
+.campaign-page-mode .hero,
+.campaign-page-mode .draw-section,
+.campaign-page-mode #status {
+  display: none !important;
+}
+.campaign-page-mode main {
+  width: min(100% - 32px, 1040px);
+  min-height: 100vh;
+  padding-bottom: 3rem;
+}
+.campaign-page-mode .topbar {
+  margin-bottom: 1.5rem;
+}
+.campaign-page-mode #campaign-dialog[open] {
+  position: relative;
+  inset: auto;
+  display: block;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0 auto;
+  overflow: visible;
+  border-radius: 20px;
+}
+.campaign-page-mode #campaign-dialog::backdrop {
+  display: none;
+}
+.campaign-page-mode #campaign-dialog .dialog-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  margin: calc(-1 * clamp(1rem, 2.5vw, 1.6rem)) calc(-1 * clamp(1rem, 2.5vw, 1.6rem)) 1rem;
+  padding: 1rem clamp(1rem, 2.5vw, 1.6rem);
+  border-radius: 20px 20px 0 0;
+}
+.campaign-page-mode #campaign-dialog #close-campaign {
+  display: none;
+}
+.campaign-page-mode #campaign-details-content {
+  padding-bottom: .5rem;
+}
+.campaign-page-mode #signin:not([hidden]) {
+  margin: 1rem 0;
+}
+.campaign-details-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+@media (max-width: 680px) {
+  .campaign-page-mode main { width: min(100% - 20px, 1040px); }
+  .campaign-page-mode #campaign-dialog[open] { padding: 1rem; }
+  .campaign-page-mode #campaign-dialog .dialog-head {
+    margin: -1rem -1rem .9rem;
+    padding: .85rem 1rem;
+  }
+}
