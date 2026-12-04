@@ -105,6 +105,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   const hostDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: host } });
   const hostDetails = await hostDetailsResponse.json();
   assert.equal(hostDetails.entryToken, transferCampaign.entryToken);
+  const enrollmentResponse = await post('/api/draws/' + transferCampaign.id + '/enroll', {}, player);
+  assert.equal(enrollmentResponse.status, 200);
   const publicDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id);
   const publicDetails = await publicDetailsResponse.json();
   assert.equal(publicDetails.entryToken, transferCampaign.entryToken);
