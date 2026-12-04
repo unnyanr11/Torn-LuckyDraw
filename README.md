@@ -4,7 +4,7 @@ A standalone free-entry adaptation of Torn Helper's Lucky Draw. One verified Tor
 
 ## Database
 
-The app uses the [LuckyDraw Supabase project](https://supabase.com/dashboard/project/qqbjuuxdktkbarcrzxjm). Apply the SQL files in `database/` in numeric order when setting up a new database. The creator migration leaves existing draws without a recorded creator. It stores campaigns, entries, sessions, and sign-in limits in a private schema. Torn API keys are used to verify identity and discarded.
+The app uses the [LuckyDraw Supabase project](https://supabase.com/dashboard/project/qqbjuuxdktkbarcrzxjm). Apply the SQL files in `database/` in numeric order when setting up a new database. The creator migration leaves existing draws without a recorded creator. It stores campaigns, entries, sessions, and sign-in limits in a private schema. To register, players enter their Torn name, Torn ID, and API key. The server verifies that the name and ID match Torn’s API response and stores the verified identity. Returning players enter only an API key. Keys are discarded after verification. Players who previously signed in without registering must register once with the same Torn ID to keep their existing entries.
 
 ## Run the app
 

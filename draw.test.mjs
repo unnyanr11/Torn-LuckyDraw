@@ -24,6 +24,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
   await postgres.exec(readFileSync(new URL('./database/001_lucky_draw.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/002_draw_creators.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/003_player_accounts.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -52,6 +53,12 @@ test('free entries are durable across sessions and the scheduled result is publi
     return response.headers.get('set-cookie').split(';')[0];
   };
 
+  const register = key => post('/api/register', { key, name: 'Player ' + key, tornId: key });
+  assert.equal((await post('/api/login', { key: '1' })).status, 403);
+  assert.equal((await post('/api/register', { key: '1', name: 'Player 9', tornId: '1' })).status, 400);
+  assert.equal((await post('/api/register', { key: '1', name: 'Player 1', tornId: '9' })).status, 400);
+  for (const key of ['1', '2', '3']) assert.equal((await register(key)).status, 200);
+  assert.equal((await register('1')).status, 409);
   const host = await login('1');
   const player = await login('2');
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };

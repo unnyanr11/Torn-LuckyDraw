@@ -29,6 +29,16 @@
       <form id="login">
         <label>Torn API key <input name="key" type="password" minlength="16" maxlength="16" required autocomplete="off"></label>
         <button class="primary">Sign in <span aria-hidden="true">↗</span></button>
+        <button id="show-register" class="secondary" type="button">Create account</button>
+      </form>
+      <form id="register" hidden>
+        <label>Torn name <input name="name" maxlength="100" autocomplete="username" required></label>
+        <label>Torn ID <input name="tornId" inputmode="numeric" pattern="[0-9]+" maxlength="16" required></label>
+        <label>Torn API key <input name="key" type="password" minlength="16" maxlength="16" required autocomplete="off"></label>
+        <div class="form-actions">
+          <button class="primary">Create account</button>
+          <button id="show-login" class="secondary" type="button">Back to sign in</button>
+        </div>
       </form>
     </section>
     <section class="draw-section" aria-labelledby="draw-heading">

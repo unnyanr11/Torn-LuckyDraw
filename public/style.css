@@ -75,6 +75,8 @@ h3 { font-size: 1.15rem; letter-spacing: -.025em; }
 .signin p { color: var(--muted); font-size: .88rem; margin-top: .25rem; }
 .signin form { display: flex; align-items: end; gap: .65rem; }
 .signin label { flex: 1; min-width: 0; }
+.signin #register { display: grid; align-items: stretch; }
+.form-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
 label { display: grid; gap: .35rem; color: #d6d7e0; font-size: .82rem; }
 input, textarea, button { font: inherit; }
 input, textarea {
@@ -118,6 +120,8 @@ dialog form { display: grid; gap: .8rem; }
 dialog form button { justify-self: start; }
 @media (max-width: 570px) {
   .signin { grid-template-columns: 1fr; }
+  .signin #login { flex-wrap: wrap; }
+  .signin #login label { flex-basis: 100%; }
   .topbar { padding-block: .65rem; }
   .account { flex-wrap: wrap; justify-content: end; }
 }

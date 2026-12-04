@@ -103,7 +103,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       const token = /(?:^|;\s*)draw_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       const tokenHash = token ? digest(token) : null;
       const viewer = tokenHash ? (await db.query(
-        'SELECT player_id::double precision AS id, player_name AS name FROM torn_lucky_draw.sessions WHERE token_hash = $1 AND expires_at > $2',
+        'SELECT player_id::double precision AS id, player_name AS name FROM torn_lucky_draw.sessions s WHERE token_hash = $1 AND expires_at > $2 AND EXISTS (SELECT 1 FROM torn_lucky_draw.accounts a WHERE a.player_id = s.player_id)',
         [tokenHash, now],
       )).rows[0] ?? null : null;
 
@@ -124,7 +124,8 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
 
       if (req.method !== 'POST') throw new RequestError(404, 'Page not found.');
       const body = await readJson(req);
-      if (pathname === '/api/login') {
+      if (pathname === '/api/login' || pathname === '/api/register') {
+        const registering = pathname === '/api/register';
         const client = digest(req.socket.remoteAddress ?? '');
         await db.query('DELETE FROM torn_lucky_draw.login_limits WHERE expires_at <= $1', [now]);
         const { rowCount: allowed } = await db.query(`
@@ -139,8 +140,28 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           if (error.code != null) throw new RequestError(401, 'Torn could not verify this key.');
           throw new RequestError(503, 'Torn verification is temporarily unavailable.');
         }
+        if (registering && (
+          typeof body.name !== 'string' || body.name.trim().toLowerCase() !== player.name.trim().toLowerCase() ||
+          typeof body.tornId !== 'string' || !/^\d+$/.test(body.tornId.trim()) || Number(body.tornId) !== player.id
+        )) {
+          throw new RequestError(400, 'Use the Torn name and player ID that belong to this API key.');
+        }
         const nextToken = randomBytes(32).toString('hex');
         await db.transaction(async tx => {
+          const account = registering
+            ? await tx.query(
+              'INSERT INTO torn_lucky_draw.accounts VALUES ($1, $2) ON CONFLICT (player_id) DO NOTHING RETURNING player_id',
+              [player.id, player.name],
+            )
+            : await tx.query(
+              'UPDATE torn_lucky_draw.accounts SET player_name = $2 WHERE player_id = $1 RETURNING player_id',
+              [player.id, player.name],
+            );
+          if (!account.rows.length) {
+            throw registering
+              ? new RequestError(409, 'You already have an account. Sign in with your API key.')
+              : new RequestError(403, 'Create an account before signing in.');
+          }
           await tx.query('DELETE FROM torn_lucky_draw.sessions WHERE token_hash = $1 OR expires_at <= $2', [tokenHash, now]);
           await tx.query('INSERT INTO torn_lucky_draw.sessions VALUES ($1, $2, $3, $4)',
             [digest(nextToken), player.id, player.name, now + expiry]);

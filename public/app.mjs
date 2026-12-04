@@ -111,6 +111,33 @@ $('open-create').onclick = event => {
 };
 $('close-create').onclick = () => dialog.close();
 
+function showRegistration(registering) {
+  const shown = registering ? $('register') : $('login');
+  const hidden = registering ? $('login') : $('register');
+  hidden.elements.key.value = '';
+  hidden.hidden = true;
+  shown.hidden = false;
+  $('signin-heading').textContent = registering ? 'Create your Lucky Draw account' : 'Sign in with Torn';
+  status('');
+  shown.elements[registering ? 'name' : 'key'].focus();
+}
+$('show-register').onclick = () => showRegistration(true);
+$('show-login').onclick = () => showRegistration(false);
+$('register').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const { key, name, tornId } = form.elements;
+  const body = { key: key.value.trim(), name: name.value.trim(), tornId: tornId.value.trim() };
+  key.value = '';
+  void act(event.submitter, async () => {
+    await request('/api/register', body);
+    form.reset();
+    showRegistration(false);
+    await refresh();
+    status('Account created.');
+  });
+};
+
 $('login').onsubmit = event => {
   event.preventDefault();
   const field = event.currentTarget.elements.key;
