@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { tornGet } from './torn.mjs';
 import { decryptTornKey, encryptTornKey } from './lucky-draw-credentials.mjs';
+import { syncCampaignPage } from './lucky-draw-sync.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const expiry = 12 * 60 * 60 * 1000;
@@ -58,7 +59,7 @@ export async function verifyTornIdentity(key, fetcher = fetch) {
   return { id, name };
 }
 
-export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false, credentialSecret = process.env.LUCKY_DRAW_KEY_ENCRYPTION_SECRET }) {
+export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false, credentialSecret = process.env.LUCKY_DRAW_KEY_ENCRYPTION_SECRET, torn = tornGet }) {
   const assets = serveAssets ? loadAssets() : new Map();
   const cookie = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
 
@@ -268,22 +269,42 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           throw new RequestError(400, 'Prize percentages cannot exceed 100% in total.');
         }
 
+        const { rows: [hostCredential] } = await db.query(
+          'SELECT encrypted_key FROM torn_lucky_draw.api_credentials WHERE player_id = $1',
+          [viewer.id],
+        );
+        if (!hostCredential) {
+          throw new RequestError(409, 'Sign out and sign in again to securely register your host Torn key.');
+        }
+        const hostKey = decryptTornKey(hostCredential.encrypted_key, credentialSecret);
+        let entryItemId = null;
+        if (entryItem.toLowerCase() !== 'cash') {
+          let catalogue;
+          try { catalogue = await torn('/torn/items', hostKey); }
+          catch { throw new RequestError(503, 'Could not load Torn item names. Check that the host key has Torn item access.'); }
+          const items = Array.isArray(catalogue.items) ? catalogue.items : Object.values(catalogue.items ?? {});
+          const match = items.find(item => String(item?.name ?? '').trim().toLowerCase() === entryItem.toLowerCase());
+          if (!Number.isSafeInteger(Number(match?.id)) || Number(match.id) <= 0) {
+            throw new RequestError(400, 'Choose an item name that exists in Torn’s item catalogue.');
+          }
+          entryItemId = Number(match.id);
+        }
         const entryToken = 'TH-' + randomBytes(10).toString('hex').toUpperCase();
         const syncParameters = { from: String(Math.floor(now / 1000)), limit: '100' };
         await db.transaction(async tx => {
           await tx.query(`
             INSERT INTO torn_lucky_draw.campaigns (
               id, title, description, closes_at, creator_id, entry_mode, audience, faction_id,
-              entry_token, entry_verification, entry_item, quantity_per_ticket, max_tickets_per_player,
+              entry_token, entry_verification, entry_item, entry_item_id, quantity_per_ticket, max_tickets_per_player,
               prize_mode, prizes, deposit_mode, maximum_deposit, minimum_entries,
               days_after_threshold, closing_policy, reveal_delay_hours, fair_entry_rules
             ) VALUES (
-              $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, 'token', $8, $9, 1,
-              $10, $11, $12, $13, $14, $15, 'entry_threshold', $16, true
+              $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, 'token', $8, $9, $10, 1,
+              $11, $12, $13, $14, $15, $16, 'entry_threshold', $17, true
             )
           `, [
             id, title, description, viewer.id, audience, factionId, entryToken, entryItem,
-            quantity, prizeMode, cleanPrizes, depositMode, maximumDeposit,
+            entryItemId, quantity, prizeMode, cleanPrizes, depositMode, maximumDeposit,
             minimumEntries, daysAfterThreshold, revealDelayHours,
           ]);
           await tx.query(
