@@ -115,8 +115,15 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const { rows } = await db.query(`
           SELECT row_to_json(draw) AS campaign FROM (
             SELECT c.id, c.title, c.description, c.closes_at, c.drawn_at, c.winner_id, c.winner_name,
+              c.entry_mode, c.audience, c.faction_id, c.entry_item, c.quantity_per_ticket,
+              c.max_tickets_per_player, c.prize_mode, c.prizes, c.deposit_mode,
+              c.maximum_deposit, c.minimum_entries, c.days_after_threshold,
+              c.threshold_reached_at, c.closing_policy, c.reveal_at, c.reveal_delay_hours,
+              c.cancelled_at, c.pool_quantity,
               coalesce(c.creator_id = $1, false) AS is_creator,
               (SELECT count(*) FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id) AS entry_count,
+              (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'approved') AS verified_entries,
+              (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'pending') AS pending_entries,
               EXISTS(SELECT 1 FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id AND e.player_id = $1) AS entered
             FROM torn_lucky_draw.campaigns c
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
@@ -186,15 +193,93 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       if (pathname === '/api/draws') {
         const title = typeof body.title === 'string' ? body.title.trim() : '';
         const description = typeof body.description === 'string' ? body.description.trim() : '';
-        const closesAt = body.closesAt;
-        if (!title || title.length > 100 || description.length > 500 ||
-            !Number.isSafeInteger(closesAt) || closesAt <= Date.now() || closesAt > 8.64e15) {
-          throw new RequestError(400, 'Enter a title and a future closing time.');
+        if (!title || title.length > 120 || description.length > 4000) {
+          throw new RequestError(400, 'Enter a title (3–120 characters) and a description under 4,000 characters.');
         }
         const id = randomUUID();
-        await db.query('INSERT INTO torn_lucky_draw.campaigns (id, title, description, closes_at, creator_id) VALUES ($1, $2, $3, $4, $5)',
-          [id, title, description, closesAt, viewer.id]);
-        return send(201, { id });
+        const entryMode = body.entryMode === 'transfer' ? 'transfer' : 'free';
+        if (entryMode === 'free') {
+          const closesAt = body.closesAt;
+          if (title.length < 1 || description.length > 500 ||
+              !Number.isSafeInteger(closesAt) || closesAt <= now || closesAt > 8.64e15) {
+            throw new RequestError(400, 'Enter a title and a future closing time.');
+          }
+          await db.query(
+            'INSERT INTO torn_lucky_draw.campaigns (id, title, description, closes_at, creator_id) VALUES ($1, $2, $3, $4, $5)',
+            [id, title, description, closesAt, viewer.id],
+          );
+          return send(201, { id });
+        }
+
+        const audience = body.audience ?? 'all';
+        const factionId = body.factionId == null ? null : Number(body.factionId);
+        const entryItem = typeof body.entryItem === 'string' ? body.entryItem.trim() : '';
+        const quantity = Number(body.quantityPerTicket);
+        const prizeMode = body.prizeMode;
+        const prizes = body.prizes;
+        const depositMode = body.depositMode ?? 'fixed';
+        const maximumDeposit = depositMode === 'fixed' ? quantity : Number(body.maximumDeposit);
+        const minimumEntries = Number(body.minimumEntries ?? 100);
+        const daysAfterThreshold = Number(body.daysAfterThreshold ?? 7);
+        const revealDelayHours = Number(body.revealDelayHours ?? 24);
+        if (title.length < 3 || !['all', 'new_players', 'faction'].includes(audience) ||
+            (audience === 'faction' && (!Number.isSafeInteger(factionId) || factionId <= 0)) ||
+            !entryItem || entryItem.length > 100 || entryItem.toLowerCase() === 'points' ||
+            !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1_000_000_000_000 ||
+            !['fixed', 'range'].includes(depositMode) ||
+            !Number.isSafeInteger(maximumDeposit) || maximumDeposit < quantity || maximumDeposit > 1_000_000_000_000 ||
+            !Number.isSafeInteger(minimumEntries) || minimumEntries < 1 || minimumEntries > 1_000_000 ||
+            !Number.isSafeInteger(daysAfterThreshold) || daysAfterThreshold < 1 || daysAfterThreshold > 365 ||
+            !Number.isSafeInteger(revealDelayHours) || revealDelayHours < 24 || revealDelayHours > 168 ||
+            !['pool', 'fixed'].includes(prizeMode) || !Array.isArray(prizes) || prizes.length < 1 || prizes.length > 50) {
+          throw new RequestError(400, 'Check the audience, entry asset and quantity, deposit range, entry threshold, campaign duration, reveal delay and prize settings.');
+        }
+        let prizeTotal = 0;
+        const cleanPrizes = prizes.map(prize => {
+          if (prizeMode === 'pool') {
+            const percentage = Number(prize?.percentage);
+            if (!Number.isFinite(percentage) || percentage <= 0 || percentage > 100 ||
+                Math.round(percentage * 100) !== percentage * 100) {
+              throw new RequestError(400, 'Each pool prize percentage must be positive with at most two decimal places.');
+            }
+            prizeTotal += percentage;
+            return { percentage };
+          }
+          const item = typeof prize?.item === 'string' ? prize.item.trim() : '';
+          const amount = Number(prize?.quantity);
+          if (!item || item.length > 100 || !Number.isSafeInteger(amount) || amount < 1 || amount > 1_000_000_000_000) {
+            throw new RequestError(400, 'Each fixed prize needs an item name and a whole positive quantity.');
+          }
+          return { item, quantity: amount };
+        });
+        if (prizeMode === 'pool' && prizeTotal > 100) {
+          throw new RequestError(400, 'Prize percentages cannot exceed 100% in total.');
+        }
+
+        const entryToken = 'TH-' + randomBytes(10).toString('hex').toUpperCase();
+        const syncParameters = { from: String(Math.floor(now / 1000)), limit: '100' };
+        await db.transaction(async tx => {
+          await tx.query(`
+            INSERT INTO torn_lucky_draw.campaigns (
+              id, title, description, closes_at, creator_id, entry_mode, audience, faction_id,
+              entry_token, entry_verification, entry_item, quantity_per_ticket, max_tickets_per_player,
+              prize_mode, prizes, deposit_mode, maximum_deposit, minimum_entries,
+              days_after_threshold, closing_policy, reveal_delay_hours, fair_entry_rules
+            ) VALUES (
+              $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, 'token', $8, $9, 1,
+              $10, $11, $12, $13, $14, $15, 'entry_threshold', $16, true
+            )
+          `, [
+            id, title, description, viewer.id, audience, factionId, entryToken, entryItem,
+            quantity, prizeMode, cleanPrizes, depositMode, maximumDeposit,
+            minimumEntries, daysAfterThreshold, revealDelayHours,
+          ]);
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.sync_state (campaign_id, owner_player_id, parameters) VALUES ($1, $2, $3)',
+            [id, viewer.id, syncParameters],
+          );
+        });
+        return send(201, { id, entryToken });
       }
 
       const match = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(enter|report)$/.exec(pathname);

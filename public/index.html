@@ -59,9 +59,47 @@
     <div class="dialog-head"><h2 id="create-heading">Create a draw</h2><button id="close-create" class="secondary" type="button">Close</button></div>
     <p id="create-status" role="status"></p>
     <form id="create">
-      <label>Title <input name="title" maxlength="100" required autofocus></label>
-      <label>Details <textarea name="description" maxlength="500"></textarea></label>
-      <label>Closes at (your local time) <input name="closes" type="datetime-local" required></label>
+      <label>Title <input name="title" maxlength="120" required autofocus></label>
+      <label>Details <textarea name="description" maxlength="4000"></textarea></label>
+      <label>Entry type
+        <select name="entryMode">
+          <option value="free">Free entry</option>
+          <option value="transfer">Verified Torn transfer</option>
+        </select>
+      </label>
+      <label id="closing-date-field">Closes at (your local time) <input name="closes" type="datetime-local" required></label>
+      <div id="transfer-options" class="transfer-options" hidden>
+        <p class="form-note">Players send the entry asset directly in Torn. Only received transfers containing this campaign's unique token can count. Torn Lucky Draw never holds or moves assets.</p>
+        <label>Who can enter?
+          <select name="audience">
+            <option value="all">All players / public</option>
+            <option value="new_players">New players (level 1–15)</option>
+            <option value="faction">Faction members only</option>
+          </select>
+        </label>
+        <label>Entry item or cash <input name="entryItem" value="Xanax" maxlength="100" required></label>
+        <label>Entry quantity per ticket <input name="quantityPerTicket" type="number" min="1" max="1000000000000" step="1" value="1" required></label>
+        <label>Deposit rule
+          <select name="depositMode">
+            <option value="fixed">Exact entry amount</option>
+            <option value="range">Allow a deposit range</option>
+          </select>
+        </label>
+        <label id="maximum-deposit-field" hidden>Maximum deposit <input name="maximumDeposit" type="number" min="1" max="1000000000000" step="1"></label>
+        <label>Minimum verified entries <input name="minimumEntries" type="number" min="1" max="1000000" step="1" value="100" required></label>
+        <label>Days open after minimum is reached <input name="daysAfterThreshold" type="number" min="1" max="365" step="1" value="7" required></label>
+        <label>Winner reveal delay (hours) <input name="revealDelayHours" type="number" min="24" max="168" step="1" value="24" required></label>
+        <label>Prize type
+          <select name="prizeMode">
+            <option value="pool">Percentage of collected entry pool</option>
+            <option value="fixed">Fixed prizes supplied by host</option>
+          </select>
+        </label>
+        <label>Prize tiers
+          <textarea name="prizeTiers" required placeholder="Pool: 45, 20, 10&#10;Fixed: Xanax:1, Donator Pack:1"></textarea>
+        </label>
+        <p class="form-note">Pool entries are percentages (up to 100% total). Fixed prizes use Item:Quantity pairs. Each verified Torn player gets one entry; extra or repeated transfers are flagged for refund.</p>
+      </div>
       <button class="primary">Create draw <span aria-hidden="true">↗</span></button>
     </form>
   </dialog>

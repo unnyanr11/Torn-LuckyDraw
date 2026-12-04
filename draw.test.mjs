@@ -26,6 +26,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/002_draw_creators.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/003_player_accounts.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/004_draw_reports.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/005_full_campaign_schema.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -62,6 +63,29 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal((await register('1')).status, 409);
   const host = await login('1');
   const player = await login('2');
+  const transfer = await post('/api/draws', {
+    entryMode: 'transfer', title: 'Verified transfer campaign', description: 'Token-based entry',
+    audience: 'all', entryItem: 'Xanax', quantityPerTicket: 2,
+    prizeMode: 'pool', prizes: [{ percentage: 45 }, { percentage: 20 }, { percentage: 10 }],
+    depositMode: 'fixed', minimumEntries: 20, daysAfterThreshold: 7, revealDelayHours: 48,
+  }, host);
+  assert.equal(transfer.status, 201);
+  const transferCampaign = await transfer.json();
+  assert.match(transferCampaign.entryToken, /^TH-[A-F0-9]{20}$/);
+  const { rows: [storedTransfer] } = await postgres.query(
+    'SELECT entry_mode, closes_at, entry_token, minimum_entries, reveal_delay_hours FROM torn_lucky_draw.campaigns WHERE id = $1',
+    [transferCampaign.id],
+  );
+  assert.equal(storedTransfer.entry_mode, 'transfer');
+  assert.equal(storedTransfer.closes_at, null);
+  assert.equal(storedTransfer.entry_token, transferCampaign.entryToken);
+  assert.equal(storedTransfer.minimum_entries, 20);
+  assert.equal(storedTransfer.reveal_delay_hours, 48);
+  const { rows: syncRows } = await postgres.query(
+    'SELECT owner_player_id FROM torn_lucky_draw.sync_state WHERE campaign_id = $1',
+    [transferCampaign.id],
+  );
+  assert.equal(syncRows[0].owner_player_id, 1);
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);

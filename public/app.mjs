@@ -47,14 +47,30 @@ function card(draw, viewer) {
   node.append(edge);
   node.append(element('h3', draw.title));
   if (draw.description) node.append(element('p', draw.description));
-  node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
-  if (draw.drawn_at !== null) {
+  if (draw.entry_mode === 'transfer') {
+    const verified = Number(draw.verified_entries ?? 0);
+    node.append(element('p', `${verified} / ${draw.minimum_entries} verified entries · ${draw.quantity_per_ticket} ${draw.entry_item} per entry`));
+    node.append(element('p', draw.closes_at
+      ? 'Entries close ' + new Date(draw.closes_at).toLocaleString()
+      : 'Waiting for the minimum verified entries.'));
+  } else {
+    node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
+  }
+  if (draw.cancelled_at !== null) {
+    const result = element('p', 'Campaign cancelled.');
+    result.className = 'result';
+    node.append(result);
+  } else if (draw.drawn_at !== null && draw.entry_mode === 'transfer' && draw.reveal_at && Date.parse(draw.reveal_at) > Date.now()) {
+    const result = element('p', 'Winners sealed · Results reveal ' + new Date(draw.reveal_at).toLocaleString());
+    result.className = 'result';
+    node.append(result);
+  } else if (draw.drawn_at !== null) {
     const result = element('p', draw.winner_id ? `Winner: ${draw.winner_name} [${draw.winner_id}]` : 'Closed with no entries.');
     result.className = 'result';
     node.append(result);
   } else if (draw.entered) {
     node.append(element('p', 'Your entry is confirmed.'));
-  } else if (viewer && !draw.is_creator && draw.closes_at > Date.now()) {
+  } else if (draw.entry_mode !== 'transfer' && viewer && !draw.is_creator && draw.closes_at > Date.now()) {
     const enter = element('button', 'Enter free');
     enter.className = 'primary';
     enter.onclick = () => act(enter, async () => {
@@ -99,7 +115,7 @@ function renderDraws() {
   if (!currentCampaigns) return;
   const now = Date.now();
   const ordered = currentCampaigns.filter(draw => {
-    const open = draw.drawn_at === null && draw.closes_at > now;
+    const open = !draw.cancelled_at && draw.drawn_at === null && (draw.entry_mode === 'transfer' ? draw.closes_at === null || draw.closes_at > now : draw.closes_at > now);
     return filter === 'all' || (filter === 'open' ? open : !open);
   }).sort((a, b) => Number(b.id === invitation) - Number(a.id === invitation));
   const cards = ordered.map(draw => card(draw, currentViewer));
@@ -181,15 +197,69 @@ $('logout').onclick = event => act(event.currentTarget, async () => {
   await refresh();
 });
 
+const createForm = $('create');
+const transferOptions = $('transfer-options');
+const updateCreateMode = () => {
+  const transfer = createForm.elements.entryMode.value === 'transfer';
+  transferOptions.hidden = !transfer;
+  for (const control of transferOptions.querySelectorAll('input, select, textarea')) {
+    control.disabled = !transfer;
+  }
+  createForm.elements.closes.disabled = transfer;
+  createForm.elements.closes.required = !transfer;
+  $('closing-date-field').hidden = transfer;
+  const ranged = transfer && createForm.elements.depositMode.value === 'range';
+  $('maximum-deposit-field').hidden = !ranged;
+  createForm.elements.maximumDeposit.disabled = !ranged;
+  createForm.elements.maximumDeposit.required = ranged;
+};
+createForm.elements.entryMode.addEventListener('change', updateCreateMode);
+createForm.elements.depositMode.addEventListener('change', updateCreateMode);
+updateCreateMode();
+
 $('create').onsubmit = event => {
   event.preventDefault();
   const form = event.currentTarget;
   const { title, description, closes } = form.elements;
   void act(event.submitter, async () => {
-    await request('/api/draws', { title: title.value, description: description.value, closesAt: new Date(closes.value).valueOf() });
+    let body = { title: title.value, description: description.value };
+    if (form.elements.entryMode.value === 'transfer') {
+      const prizeMode = form.elements.prizeMode.value;
+      const rawTiers = form.elements.prizeTiers.value.split(prizeMode === 'pool' ? /[,\s]+/ : ',').map(value => value.trim()).filter(Boolean);
+      let prizes;
+      if (prizeMode === 'pool') {
+        prizes = rawTiers.map(percentage => ({ percentage: Number(percentage) }));
+      } else {
+        prizes = rawTiers.map(value => {
+          const split = value.lastIndexOf(':');
+          if (split < 1) throw new Error('Use Item:Quantity for each fixed prize tier.');
+          return { item: value.slice(0, split).trim(), quantity: Number(value.slice(split + 1).trim()) };
+        });
+      }
+      body = {
+        ...body,
+        entryMode: 'transfer',
+        audience: form.elements.audience.value,
+        entryItem: form.elements.entryItem.value.trim(),
+        quantityPerTicket: Number(form.elements.quantityPerTicket.value),
+        depositMode: form.elements.depositMode.value,
+        maximumDeposit: Number(form.elements.maximumDeposit.value),
+        minimumEntries: Number(form.elements.minimumEntries.value),
+        daysAfterThreshold: Number(form.elements.daysAfterThreshold.value),
+        revealDelayHours: Number(form.elements.revealDelayHours.value),
+        prizeMode,
+        prizes,
+      };
+    } else {
+      body.closesAt = new Date(closes.value).valueOf();
+    }
+    const created = await request('/api/draws', body);
     form.reset();
+    updateCreateMode();
     dialog.close();
-    status('Draw created.');
+    status(created.entryToken
+      ? 'Campaign created. Include this exact token in each Torn transfer message: ' + created.entryToken
+      : 'Draw created.');
     await refresh();
   }, message => { $('create-status').textContent = message; });
 };
