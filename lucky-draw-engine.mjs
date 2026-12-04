@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 
-export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null, alreadyEntered = false, level = null, factionId = null }) {
+export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null, alreadyEntered = false, enrolled = true, level = null, factionId = null }) {
   const refund = reason => ({ state: 'refund', reason, tickets: 0, quantity: 0 });
   const awaiting = reason => ({ state: 'pending', reason, tickets: 0, quantity: 0 });
   if (campaign.cancelled_at != null || campaign.drawn_at != null) return refund('Campaign is already final.');
@@ -22,6 +22,7 @@ export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null
   if (campaign.deposit_mode === 'fixed' ? amount !== minimum : amount < minimum || amount > maximum || amount % minimum !== 0) {
     return refund('Transfer amount does not match the campaign deposit rule.');
   }
+  if (!enrolled) return refund('Player was not enrolled in the campaign before sending the entry transfer.');
   if (alreadyEntered) return refund('This player already has an entry; duplicate transfers must be returned.');
   if (campaign.audience === 'new_players') {
     if (!Number.isSafeInteger(level)) return awaiting('Player must sign in to verify level eligibility.');
