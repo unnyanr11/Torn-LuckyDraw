@@ -93,7 +93,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
        WHERE c.entry_mode = 'transfer' AND c.drawn_at IS NULL AND c.cancelled_at IS NULL
          AND (s.last_sync_at IS NULL OR s.last_sync_at <= $1)
        ORDER BY c.closes_at NULLS FIRST, c.id
-       LIMIT 5
+       LIMIT 1
     `, [now - 60000]);
     for (const campaign of rows) {
       try {
