@@ -380,6 +380,9 @@ async function refresh() {
   const requested = ++revision;
   const { viewer, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');
   if (requested !== revision) return;
+  const previousViewerId = currentViewer?.id == null ? null : String(currentViewer.id);
+  const nextViewerId = viewer?.id == null ? null : String(viewer.id);
+  if (previousViewerId !== nextViewerId) campaignPageOpened = false;
   $('signin').hidden = Boolean(viewer);
   $('account').hidden = !viewer;
   $('open-create').hidden = !viewer;
