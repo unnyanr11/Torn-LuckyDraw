@@ -2,11 +2,14 @@ import { enter, installMotion, moveIndicator, openDialog } from './motion.mjs';
 import { drawInvitation, drawInvitationLink } from './draw-invitation.mjs';
 
 const $ = id => document.getElementById(id);
-const invitation = drawInvitation(location.href);
+const campaignPageId = location.pathname === '/campaign' ? new URL(location.href).searchParams.get('id') : null;
+const invitation = campaignPageId || drawInvitation(location.href);
+const isCampaignPage = Boolean(campaignPageId);
 const status = message => { $('status').textContent = message; };
 let revision = 0;
 let currentViewer;
 let currentCampaigns;
+let campaignPageOpened = false;
 const viewStateKey = 'lucky-draw-view:' + location.pathname + location.search;
 let savedViewState = {};
 try { savedViewState = JSON.parse(sessionStorage.getItem(viewStateKey) || '{}'); } catch {}
@@ -95,9 +98,9 @@ function card(draw, viewer) {
   host.append(profile);
   node.append(host);
 
-  const details = element('button', 'Campaign details');
-  details.className = 'primary';
-  details.onclick = () => showCampaignDetails(draw, details);
+  const details = element('a', 'Campaign details');
+  details.className = 'primary campaign-details-link';
+  details.href = '/campaign?id=' + encodeURIComponent(draw.id);
   node.append(details);
   return node;
 }
@@ -384,6 +387,16 @@ async function refresh() {
   currentViewer = viewer;
   currentCampaigns = campaigns;
   renderDraws();
+  if (isCampaignPage) {
+    document.body.classList.add('campaign-page-mode');
+    const selected = campaigns.find(campaign => campaign.id === campaignPageId);
+    if (!selected) {
+      $('draws').replaceChildren(element('p', 'This campaign could not be found.'));
+    } else if (!campaignPageOpened) {
+      campaignPageOpened = true;
+      await showCampaignDetails(selected, $('draws'));
+    }
+  }
   if (restoreScrollAfterFirstRender) {
     restoreScrollAfterFirstRender = false;
     requestAnimationFrame(() => requestAnimationFrame(() => {
