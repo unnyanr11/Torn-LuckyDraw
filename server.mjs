@@ -225,7 +225,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           throw new RequestError(503, 'Verified-transfer campaigns require LUCKY_DRAW_KEY_ENCRYPTION_SECRET to be configured by the site administrator.');
         }
         const audience = body.audience ?? 'all';
-        const factionId = body.factionId == null ? null : Number(body.factionId);
+        let factionId = body.factionId == null ? null : Number(body.factionId);
         const entryItem = typeof body.entryItem === 'string' ? body.entryItem.trim() : '';
         const quantity = Number(body.quantityPerTicket);
         const prizeMode = body.prizeMode;
@@ -236,7 +236,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const daysAfterThreshold = Number(body.daysAfterThreshold ?? 7);
         const revealDelayHours = Number(body.revealDelayHours ?? 24);
         if (title.length < 3 || !['all', 'new_players', 'faction'].includes(audience) ||
-            (audience === 'faction' && (!Number.isSafeInteger(factionId) || factionId <= 0)) ||
+            (audience === 'faction' && factionId !== null && (!Number.isSafeInteger(factionId) || factionId <= 0)) ||
             !entryItem || entryItem.length > 100 || entryItem.toLowerCase() === 'points' ||
             !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1_000_000_000_000 ||
             !['fixed', 'range'].includes(depositMode) ||
@@ -277,6 +277,15 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           throw new RequestError(409, 'Sign out and sign in again to securely register your host Torn key.');
         }
         const hostKey = decryptTornKey(hostCredential.encrypted_key, credentialSecret);
+        if (audience === 'faction' && factionId === null) {
+          let faction;
+          try { faction = await torn('/user/faction', hostKey); }
+          catch { throw new RequestError(503, 'Could not verify the host faction. Check the host key has faction access.'); }
+          factionId = Number((faction.faction ?? faction).id);
+          if (!Number.isSafeInteger(factionId) || factionId <= 0) {
+            throw new RequestError(400, 'A valid host faction could not be verified.');
+          }
+        }
         let entryItemId = null;
         if (entryItem.toLowerCase() !== 'cash') {
           let catalogue;
