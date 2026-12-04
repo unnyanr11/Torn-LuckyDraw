@@ -30,12 +30,19 @@ const campaignDialog = $('campaign-dialog');
 let reportedDrawId;
 
 async function request(path, body) {
-  const response = await fetch(path, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  const response = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: body === undefined ? { 'Accept': 'application/json' } : {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
-    const message = data?.error ?? 'The Lucky Draw server could not answer this request.';
+    const message = data?.error ?? `Backend request failed (${response.status} ${response.statusText || 'error'}). The API did not return JSON.`;
     throw new Error(data?.reference ? message + ' Reference ' + data.reference : message);
   }
   return data;
@@ -131,7 +138,7 @@ async function showCampaignDetails(draw, trigger) {
   root.replaceChildren(element('p', 'Loading campaign details…'));
   openDialog(campaignDialog, trigger);
   try {
-    const data = await request('/api/draws/' + draw.id);
+    const data = await request('/api/draws/' + encodeURIComponent(draw.id));
     const campaign = data.campaign;
     root.replaceChildren();
     root.classList.toggle('campaign-details-host', Boolean(data.isHost));
