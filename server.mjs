@@ -165,13 +165,21 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               c.deposit_mode, c.maximum_deposit, c.minimum_entries, c.days_after_threshold,
               c.threshold_reached_at, c.closing_policy, c.reveal_at, c.reveal_delay_hours,
               c.cancelled_at, c.cancellation_reason, c.pool_quantity, c.fair_entry_rules,
-              c.entry_token,
+              c.creator_id,
+              coalesce(host.player_name, 'Torn player') AS creator_name,
               coalesce(c.creator_id = $1, false) AS is_creator,
               (SELECT count(*) FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id) AS entry_count,
               (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'approved') AS verified_entries,
               (SELECT count(*) FROM torn_lucky_draw.receipts r WHERE r.campaign_id = c.id AND r.state = 'awaiting_eligibility') AS pending_entries,
               EXISTS(SELECT 1 FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id AND e.player_id = $1) AS entered
             FROM torn_lucky_draw.campaigns c
+            LEFT JOIN LATERAL (
+              SELECT s.player_name
+              FROM torn_lucky_draw.sessions s
+              WHERE s.player_id = c.creator_id
+              ORDER BY s.expires_at DESC
+              LIMIT 1
+            ) host ON true
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
           ) draw
         `, [viewer?.id ?? 0, url.searchParams.get('draw'), now]);
