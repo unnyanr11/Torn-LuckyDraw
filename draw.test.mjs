@@ -102,6 +102,13 @@ test('free entries are durable across sessions and the scheduled result is publi
     [transferCampaign.id],
   );
   assert.equal(syncRows[0].owner_player_id, 1);
+  const hostDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: host } });
+  const hostDetails = await hostDetailsResponse.json();
+  assert.equal(hostDetails.entryToken, transferCampaign.entryToken);
+  const publicDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id);
+  const publicDetails = await publicDetailsResponse.json();
+  assert.equal(publicDetails.entryToken, undefined);
+  assert.equal(publicDetails.campaign.entry_token, undefined);
   const synced = await post('/api/draws/' + transferCampaign.id + '/sync', {}, host);
   assert.equal(synced.status, 200);
   const syncResult = await synced.json();
@@ -133,6 +140,10 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(storedWinner.player_id, 2);
   assert.equal(storedWinner.prize_item, 'Xanax');
   assert.equal(storedWinner.quantity, 4);
+  const sealedResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
+  const sealedDetails = await sealedResponse.json();
+  assert.equal(sealedDetails.winners.length, 0);
+  assert.equal(sealedDetails.campaign.winner_id, null);
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
