@@ -210,6 +210,11 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         campaign.participant_count = stats.participant_count;
         campaign.host_completed_campaigns = stats.host_completed_campaigns;
         campaign.host_cancelled_campaigns = stats.host_cancelled_campaigns;
+        const { rows: [hostAccount] } = await db.query(
+          'SELECT player_name FROM torn_lucky_draw.accounts WHERE player_id = $1',
+          [campaign.creator_id],
+        );
+        campaign.creator_name = hostAccount?.player_name ?? 'Torn player';
         const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
         const isAdmin = Boolean(viewer && adminIds.has(String(viewer.id)));
         const enrollment = viewer && campaign.entry_mode === 'transfer'
