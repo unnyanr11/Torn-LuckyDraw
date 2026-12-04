@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 
-export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null, alreadyEntered = false, enrolled = true, level = null, factionId = null }) {
+export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null, alreadyEntered = false, enrolled = true, level = null, factionId = null, pausedAtReceipt = false }) {
   const refund = reason => ({ state: 'refund', reason, tickets: 0, quantity: 0 });
   const awaiting = reason => ({ state: 'pending', reason, tickets: 0, quantity: 0 });
+  if (pausedAtReceipt) return refund('Transfer arrived while the campaign was paused.');
   if (campaign.cancelled_at != null || campaign.drawn_at != null) return refund('Campaign is already final.');
   if (Number(receipt.sender) === Number(campaign.creator_id)) return refund('Hosts cannot enter their own campaign.');
   if (campaign.closes_at != null && Number(receipt.timestamp) * 1000 >= Number(campaign.closes_at)) {
