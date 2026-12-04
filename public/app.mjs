@@ -532,16 +532,24 @@ $('create').onsubmit = event => {
     let body = { title: title.value, description: description.value };
     if (form.elements.entryMode.value === 'transfer') {
       const prizeMode = form.elements.prizeMode.value;
-      const rawTiers = form.elements.prizeTiers.value.split(prizeMode === 'pool' ? /[,\s]+/ : ',').map(value => value.trim()).filter(Boolean);
+      const rows = [...prizeTierRows.children];
+      if (!rows.length) throw new Error('Add at least one prize tier.');
       let prizes;
       if (prizeMode === 'pool') {
-        prizes = rawTiers.map(percentage => ({ percentage: Number(percentage) }));
+        prizes = rows.map(row => ({ percentage: Number(row.querySelector('[data-prize-percent]').value) }));
+        if (prizes.some(prize => !Number.isFinite(prize.percentage) || prize.percentage <= 0 || prize.percentage > 100)) {
+          throw new Error('Enter a percentage greater than 0 and no higher than 100 for every tier.');
+        }
+        const allocation = prizes.reduce((sum, prize) => sum + prize.percentage, 0);
+        if (allocation > 100) throw new Error('Prize allocations cannot exceed 100%.');
       } else {
-        prizes = rawTiers.map(value => {
-          const split = value.lastIndexOf(':');
-          if (split < 1) throw new Error('Use Item:Quantity for each fixed prize tier.');
-          return { item: value.slice(0, split).trim(), quantity: Number(value.slice(split + 1).trim()) };
-        });
+        prizes = rows.map(row => ({
+          item: row.querySelector('[data-prize-item]').value.trim(),
+          quantity: Number(row.querySelector('[data-prize-quantity]').value),
+        }));
+        if (prizes.some(prize => !prize.item || prize.item.length > 100 || !Number.isSafeInteger(prize.quantity) || prize.quantity < 1)) {
+          throw new Error('Enter an item name and a whole-number quantity of at least 1 for every fixed prize tier.');
+        }
       }
       body = {
         ...body,
