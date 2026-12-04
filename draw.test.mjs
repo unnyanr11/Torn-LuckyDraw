@@ -144,6 +144,31 @@ test('free entries are durable across sessions and the scheduled result is publi
   const sealedDetails = await sealedResponse.json();
   assert.equal(sealedDetails.winners.length, 0);
   assert.equal(sealedDetails.campaign.winner_id, null);
+  const insufficientResponse = await post('/api/draws', {
+    entryMode: 'transfer', title: 'Insufficient entry campaign', description: '',
+    audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
+    prizeMode: 'pool', prizes: [{ percentage: 50 }],
+    depositMode: 'fixed', minimumEntries: 5, daysAfterThreshold: 7, revealDelayHours: 24,
+  }, host);
+  assert.equal(insufficientResponse.status, 201);
+  const insufficientCampaign = await insufficientResponse.json();
+  await postgres.query(`
+    INSERT INTO torn_lucky_draw.receipts
+      (campaign_id, log_id, sender_player_id, received_at, kind, assets, message, state, reason)
+    VALUES ($1, 'insufficient-receipt', 2, $2, 'item', $3, 'token', 'counted', 'Verified')
+  `, [insufficientCampaign.id, Date.now(), JSON.stringify([{ item_id: 206, quantity: 10 }])]);
+  await postgres.query('UPDATE torn_lucky_draw.campaigns SET closes_at = $2 WHERE id = $1', [insufficientCampaign.id, Date.now() - 1000]);
+  await postgres.query(
+    'UPDATE torn_lucky_draw.sync_state SET checked_through = $2, has_more = false WHERE campaign_id = $1',
+    [insufficientCampaign.id, Math.floor(Date.now() / 1000) + 1],
+  );
+  const insufficientResult = await finalizeTransferCampaign(database, insufficientCampaign.id, Date.now());
+  assert.equal(insufficientResult.state, 'insufficient_entries');
+  const { rows: [refundTask] } = await postgres.query(
+    'SELECT log_id, reason FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
+    [insufficientCampaign.id],
+  );
+  assert.equal(refundTask.log_id, 'insufficient-receipt');
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
