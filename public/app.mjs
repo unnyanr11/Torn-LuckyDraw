@@ -149,6 +149,19 @@ function card(draw, viewer) {
     token.append(element('span', 'TORN TRANSFER MESSAGE CODE'));
     token.append(element('strong', draw.entry_token));
     token.append(element('p', 'Paste this exact code into the message when sending your entry item.'));
+    const copyToken = element('button', 'Copy code');
+    copyToken.className = 'secondary campaign-copy-code';
+    copyToken.type = 'button';
+    copyToken.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(draw.entry_token);
+        copyToken.textContent = 'Copied!';
+        setTimeout(() => { copyToken.textContent = 'Copy code'; }, 1800);
+      } catch {
+        status('Select and copy the transfer code: ' + draw.entry_token);
+      }
+    };
+    token.append(copyToken);
     node.append(token);
   }
   const shareUrl = drawInvitationLink(location.href, draw.id);
