@@ -460,6 +460,61 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { ...result, finalization });
       }
 
+      const adminIds = new Set(String(process.env.LUCKY_DRAW_ADMIN_IDS ?? '')
+        .split(',').map(value => value.trim()).filter(value => /^\d+$/.test(value)));
+      const overrideMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/override$/.exec(pathname);
+      if (overrideMatch) {
+        if (!adminIds.has(String(viewer.id))) throw new RequestError(403, 'This action is restricted to Lucky Draw administrators.');
+        const replacementId = Number(body.replacementPlayerId);
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (!Number.isSafeInteger(replacementId) || replacementId <= 0 || reason.length < 5 || reason.length > 2000) {
+          throw new RequestError(400, 'Provide a valid replacement player ID and an internal reason (5–2,000 characters).');
+        }
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT reveal_at, drawn_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [overrideMatch[1]],
+          );
+          if (!campaign || campaign.drawn_at === null || campaign.reveal_at === null) throw new RequestError(404, 'Sealed campaign results were not found.');
+          if (now < Number(campaign.reveal_at) - 86400000 || now >= Number(campaign.reveal_at)) {
+            throw new RequestError(409, 'Winner replacement is allowed only during the final 24 hours before reveal.');
+          }
+          const { rows: [candidate] } = await tx.query(
+            "SELECT player_id, player_name FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved' LIMIT 1",
+            [overrideMatch[1], replacementId],
+          );
+          if (!candidate) throw new RequestError(400, 'The replacement must be a verified entrant in this campaign.');
+          const { rows: [current] } = await tx.query(
+            'SELECT player_id FROM torn_lucky_draw.winners WHERE campaign_id = $1 AND prize_rank = $2 FOR UPDATE',
+            [overrideMatch[1], Number(overrideMatch[2])],
+          );
+          if (!current) throw new RequestError(404, 'Prize tier not found.');
+          if (Number(current.player_id) === replacementId) throw new RequestError(400, 'Choose a different replacement player.');
+          const { rows: [duplicate] } = await tx.query(
+            'SELECT 1 FROM torn_lucky_draw.winners WHERE campaign_id = $1 AND player_id = $2 AND prize_rank <> $3',
+            [overrideMatch[1], replacementId, Number(overrideMatch[2])],
+          );
+          if (duplicate) throw new RequestError(409, 'This player already holds another prize in the campaign.');
+          await tx.query(`
+            INSERT INTO torn_lucky_draw.winner_override_audit (
+              campaign_id, prize_rank, previous_player_id, replacement_player_id,
+              internal_reason, changed_by, changed_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+          `, [overrideMatch[1], Number(overrideMatch[2]), current.player_id, replacementId, reason, viewer.id, now]);
+          await tx.query(
+            'UPDATE torn_lucky_draw.winners SET player_id = $3, player_name = $4, original_player_name = $4, payment_reference = NULL, paid_at = NULL, received_at = NULL WHERE campaign_id = $1 AND prize_rank = $2',
+            [overrideMatch[1], Number(overrideMatch[2]), replacementId, candidate.player_name],
+          );
+          if (Number(overrideMatch[2]) === 1) {
+            await tx.query(
+              'UPDATE torn_lucky_draw.campaigns SET winner_id = $2, winner_name = $3 WHERE id = $1',
+              [overrideMatch[1], replacementId, candidate.player_name],
+            );
+          }
+        });
+        return send(200, { replaced: true });
+      }
+
       const excludeMatch = /^\/api\/draws\/([a-f0-9-]{36})\/receipts\/([A-Za-z0-9._~-]{1,200})\/exclude$/.exec(pathname);
       if (excludeMatch) {
         const note = typeof body.note === 'string' ? body.note.trim() : '';
