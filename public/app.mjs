@@ -278,6 +278,23 @@ async function showCampaignDetails(draw, trigger) {
         } else if (winner.received_at) {
           item.append(element('p', 'Winner confirmed receipt.'));
         }
+        if (data.isAdmin && campaign.reveal_at && Date.now() >= Number(campaign.reveal_at) - 86400000 && Date.now() < Number(campaign.reveal_at)) {
+          const replace = element('button', 'Replace winner (admin)');
+          replace.className = 'secondary';
+          replace.onclick = () => {
+            const replacementPlayerId = window.prompt('Enter the ID of another verified entrant:');
+            if (replacementPlayerId === null) return;
+            const reason = window.prompt('Internal audit reason for this replacement:');
+            if (reason === null) return;
+            void act(replace, async () => {
+              await request('/api/draws/' + draw.id + '/winners/' + winner.prize_rank + '/override', {
+                replacementPlayerId: Number(replacementPlayerId), reason,
+              });
+              await showCampaignDetails(draw, trigger);
+            });
+          };
+          item.append(replace);
+        }
       }
     } else if (campaign.drawn_at && campaign.reveal_at && Number(campaign.reveal_at) > Date.now()) {
       detailSection(root, 'Results sealed', 'Winners were selected and saved. They will be visible after the scheduled reveal time.');
