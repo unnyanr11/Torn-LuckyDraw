@@ -140,6 +140,11 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(storedWinner.player_id, 2);
   assert.equal(storedWinner.prize_item, 'Xanax');
   assert.equal(storedWinner.quantity, 4);
+  await postgres.query('UPDATE torn_lucky_draw.campaigns SET reveal_at = $2 WHERE id = $1', [transferCampaign.id, Date.now() - 1]);
+  const paid = await post('/api/draws/' + transferCampaign.id + '/winners/1/paid', { reference: 'TORN-PRIZE-001' }, host);
+  assert.equal(paid.status, 200);
+  const received = await post('/api/draws/' + transferCampaign.id + '/winners/1/received', {}, player);
+  assert.equal(received.status, 200);
   const sealedResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
   const sealedDetails = await sealedResponse.json();
   assert.equal(sealedDetails.winners.length, 0);
@@ -169,6 +174,14 @@ test('free entries are durable across sessions and the scheduled result is publi
     [insufficientCampaign.id],
   );
   assert.equal(refundTask.log_id, 'insufficient-receipt');
+  const refundMarked = await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'TORN-REFUND-001' }, host);
+  assert.equal(refundMarked.status, 200);
+  const { rows: [markedRefund] } = await postgres.query(
+    'SELECT refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
+    [insufficientCampaign.id],
+  );
+  assert.equal(markedRefund.refund_reference, 'TORN-REFUND-001');
+  assert.ok(markedRefund.refunded_at);
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
