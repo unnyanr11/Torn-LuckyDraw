@@ -133,6 +133,13 @@ function detailItem(root, title, description = '') {
   return item;
 }
 
+function displayDate(value) {
+  if (value == null || value === '') return 'Not available';
+  const numeric = typeof value === 'number' || /^\\d+(?:\\.\\d+)?$/.test(String(value));
+  const date = new Date(numeric ? (Number(value) < 1e12 ? Number(value) * 1000 : Number(value)) : value);
+  return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString();
+}
+
 async function showCampaignDetails(draw, trigger) {
   const root = $('campaign-details-content');
   root.replaceChildren(element('p', 'Loading campaign details…'));
@@ -149,7 +156,7 @@ async function showCampaignDetails(draw, trigger) {
       campaign.entry_mode === 'transfer'
         ? `${campaign.entry_item} · ${campaign.quantity_per_ticket} per entry · ${campaign.verified_entries ?? 0} / ${campaign.minimum_entries} verified`
         : `${campaign.entry_count ?? 0} free entries`,
-      campaign.closes_at ? 'Closes ' + new Date(Number(campaign.closes_at)).toLocaleString() : 'Waiting for the minimum entry threshold');
+      campaign.closes_at ? 'Closes ' + displayDate(campaign.closes_at) : 'Waiting for the minimum entry threshold');
     if (campaign.entry_mode === 'transfer') {
       detailItem(overview, 'Entry eligibility', campaignAudienceLabel(campaign));
       if (campaign.audience === 'faction' && campaign.faction_id) {
@@ -168,9 +175,9 @@ async function showCampaignDetails(draw, trigger) {
         campaign.reveal_delay_hours ? `${campaign.reveal_delay_hours} hours after finalization` : 'Not specified');
       detailItem(overview, 'Closing policy', campaign.closing_policy || 'Not specified');
       detailItem(overview, 'Current entry pool', campaign.pool_quantity == null ? 'Not available' : String(campaign.pool_quantity));
-      detailItem(overview, 'Campaign created', campaign.created_at ? new Date(campaign.created_at).toLocaleString() : 'Not available');
+      detailItem(overview, 'Campaign created', campaign.created_at ? displayDate(campaign.created_at) : 'Not available');
       if (campaign.threshold_reached_at) {
-        detailItem(overview, 'Minimum threshold reached', new Date(Number(campaign.threshold_reached_at)).toLocaleString());
+        detailItem(overview, 'Minimum threshold reached', displayDate(campaign.threshold_reached_at));
       }
       if (campaign.entry_verification) {
         detailItem(overview, 'Entry verification settings', typeof campaign.entry_verification === 'string'
@@ -184,7 +191,7 @@ async function showCampaignDetails(draw, trigger) {
         detailItem(overview, 'Fair-entry rules', rules);
       }
     }
-    if (campaign.reveal_at) detailItem(overview, 'Winner reveal', new Date(Number(campaign.reveal_at)).toLocaleString());
+    if (campaign.reveal_at) detailItem(overview, 'Winner reveal', displayDate(campaign.reveal_at));
     if (campaign.cancellation_reason) detailItem(overview, 'Cancellation reason', campaign.cancellation_reason);
     if (data.entryToken) {
       const code = detailItem(overview, 'Your Torn transfer message code', data.entryToken);
@@ -205,24 +212,36 @@ async function showCampaignDetails(draw, trigger) {
     }
     if (data.isHost && data.sync) {
       detailItem(overview, 'Log sync', data.sync.checked_through
-        ? 'Checked through ' + new Date(Number(data.sync.checked_through) * 1000).toLocaleString()
+        ? 'Checked through ' + displayDate(data.sync.checked_through)
         : 'No received logs checked yet');
       if (data.sync.last_error) detailItem(overview, 'Latest sync warning', data.sync.last_error);
     }
-    if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost &&
-        campaign.drawn_at === null && campaign.cancelled_at === null &&
-        (campaign.closes_at == null || Number(campaign.closes_at) > Date.now())) {
+    if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost) {
       const enrollment = detailSection(root, 'Participation');
-      if (data.enrolled) {
-        detailItem(enrollment, 'You are enrolled', 'Send the required entry asset directly in Torn and include the campaign token above in the transfer message.');
-      } else {
+      const isEnrolled = Boolean(data.enrolled);
+      const statusBadge = element('span', isEnrolled ? 'ENROLLED' : 'NOT ENROLLED');
+      statusBadge.className = 'enrollment-status ' + (isEnrolled ? 'is-enrolled' : 'is-not-enrolled');
+      const statusRow = element('div', '');
+      statusRow.className = 'enrollment-status-row';
+      statusRow.append(statusBadge);
+      statusRow.append(element('p', isEnrolled
+        ? 'Your player account is enrolled in this campaign.'
+        : 'Your player account has not enrolled in this campaign yet.'));
+      enrollment.append(statusRow);
+      const campaignOpen = campaign.drawn_at == null && campaign.cancelled_at == null &&
+        (campaign.closes_at == null || Number(campaign.closes_at) > Date.now());
+      if (isEnrolled) {
+        detailItem(enrollment, 'Next step', 'Send the required entry asset directly in Torn and include your unique campaign message code.');
+      } else if (campaignOpen) {
         const enroll = element('button', 'Enroll in campaign');
-        enroll.className = 'primary';
+        enroll.className = 'primary enrollment-action';
         enroll.onclick = () => act(enroll, async () => {
-          await request('/api/draws/' + draw.id + '/enroll', {});
+          await request('/api/draws/' + encodeURIComponent(draw.id) + '/enroll', {});
           await showCampaignDetails(draw, trigger);
         });
         enrollment.append(enroll);
+      } else {
+        enrollment.append(element('p', 'This campaign is no longer accepting enrollments.'));
       }
     }
     if (data.isHost && campaign.entry_mode === 'transfer' && campaign.drawn_at === null && campaign.cancelled_at === null) {
