@@ -345,3 +345,52 @@ dialog form button { justify-self: start; }
     padding: .85rem 1rem;
   }
 }
+
+
+/* Concise campaign information and unmistakable transfer instructions. */
+#campaign-details-content .detail-section { min-width: 0; }
+#campaign-details-content .detail-bullet-list {
+  display: grid;
+  gap: .48rem;
+  margin: .55rem 0 .2rem;
+  padding-left: 1.25rem;
+  color: #d0d0dc;
+  line-height: 1.55;
+}
+#campaign-details-content .detail-bullet-list li {
+  padding-left: .15rem;
+  overflow-wrap: anywhere;
+}
+#campaign-details-content .detail-section:has(.campaign-entry-token) {
+  grid-column: 1 / -1;
+  border-color: #36b78370;
+  background: linear-gradient(120deg, #16a34a14, #ffffff04);
+}
+.campaign-entry-token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin: .85rem 0;
+}
+.campaign-entry-token {
+  display: inline-block;
+  max-width: 100%;
+  padding: .85rem 1rem;
+  border: 1px solid #36b78370;
+  border-radius: 10px;
+  background: #071b15;
+  color: #9cf0bd;
+  font: 750 1.05rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.campaign-entry-token-selectable { outline: 2px solid #9cf0bd; }
+#campaign-details-content .detail-section:has(.campaign-entry-token) > p {
+  color: #c6d8ce;
+}
+@media (max-width: 560px) {
+  .campaign-entry-token-row { align-items: stretch; flex-direction: column; }
+  .campaign-entry-token-row button { align-self: flex-start; }
+}
