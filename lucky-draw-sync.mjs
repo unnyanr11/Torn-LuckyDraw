@@ -26,7 +26,7 @@ async function preparePage(db, campaignId, ownerId, now) {
       [campaignId],
     );
     if (!sync) throw new Error('Campaign sync state is missing.');
-    if (sync.last_sync_at && Number(sync.last_sync_at) > now - 3000) {
+    if (sync.last_sync_at && Number(sync.last_sync_at) > now - 15000) {
       throw Object.assign(new Error('A sync is already running. Wait a few seconds and retry.'), { status: 429 });
     }
     let parameters = sync.parameters ?? {};
