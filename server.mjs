@@ -277,6 +277,15 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         });
       }
 
+      if (req.method === 'GET' && pathname === '/api/notifications') {
+        if (!viewer) throw new RequestError(401, 'Sign in to view notifications.');
+        const { rows } = await db.query(
+          'SELECT id, campaign_id, event_type, title, message, created_at, read_at FROM torn_lucky_draw.notifications WHERE player_id = $1 ORDER BY created_at DESC LIMIT 100',
+          [viewer.id],
+        );
+        return send(200, { notifications: rows, unread: rows.filter(row => row.read_at == null).length });
+      }
+
       if (req.method !== 'POST') throw new RequestError(404, 'Page not found.');
       stage = 'request_body';
       const body = await readJson(req);
@@ -343,6 +352,67 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       }
 
       if (!viewer) throw new RequestError(401, 'Sign in with your Torn API key first.');
+
+      const favoriteMatch = /^\\/api\\/draws\\/([a-f0-9-]{36})\\/favorite$/.exec(pathname);
+      if (favoriteMatch) {
+        const favorite = body.favorite === true;
+        const { rows: [campaign] } = await db.query('SELECT id FROM torn_lucky_draw.campaigns WHERE id = $1', [favoriteMatch[1]]);
+        if (!campaign) throw new RequestError(404, 'Campaign not found.');
+        if (favorite) {
+          await db.query(
+            'INSERT INTO torn_lucky_draw.favorites (campaign_id, player_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+            [favoriteMatch[1], viewer.id, now],
+          );
+        } else {
+          await db.query('DELETE FROM torn_lucky_draw.favorites WHERE campaign_id = $1 AND player_id = $2', [favoriteMatch[1], viewer.id]);
+        }
+        return send(200, { favorite });
+      }
+
+      const pauseMatch = /^\\/api\\/draws\\/([a-f0-9-]{36})\\/(pause|resume)$/.exec(pathname);
+      if (pauseMatch) {
+        const campaignId = pauseMatch[1];
+        const action = pauseMatch[2];
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT creator_id, entry_mode, drawn_at, cancelled_at, paused_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [campaignId],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can change campaign status.');
+          if (campaign.entry_mode !== 'transfer') throw new RequestError(400, 'Only transfer campaigns can be paused.');
+          if (campaign.drawn_at != null || campaign.cancelled_at != null) throw new RequestError(409, 'Final campaigns cannot be paused or resumed.');
+          if (action === 'pause') {
+            if (campaign.paused_at != null) throw new RequestError(409, 'Campaign is already paused.');
+            await tx.query('UPDATE torn_lucky_draw.campaigns SET paused_at = $2 WHERE id = $1', [campaignId, now]);
+            await tx.query('INSERT INTO torn_lucky_draw.campaign_pauses (campaign_id, paused_at) VALUES ($1, $2)', [campaignId, now]);
+          } else {
+            if (campaign.paused_at == null) throw new RequestError(409, 'Campaign is not paused.');
+            await tx.query('UPDATE torn_lucky_draw.campaigns SET paused_at = NULL WHERE id = $1', [campaignId]);
+            await tx.query(
+              'UPDATE torn_lucky_draw.campaign_pauses SET resumed_at = $3 WHERE campaign_id = $1 AND paused_at = $2 AND resumed_at IS NULL',
+              [campaignId, campaign.paused_at, now],
+            );
+          }
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [campaignId, viewer.id, action === 'pause' ? 'campaign_paused' : 'campaign_resumed', 'public', JSON.stringify({ hostName: viewer.name }), now],
+          );
+        });
+        return send(200, { paused: action === 'pause' });
+      }
+
+      const notificationReadMatch = /^\\/api\\/notifications\\/([a-f0-9-]{36})\\/read$/.exec(pathname);
+      if (notificationReadMatch) {
+        await db.query('UPDATE torn_lucky_draw.notifications SET read_at = $3 WHERE id = $1 AND player_id = $2 AND read_at IS NULL',
+          [notificationReadMatch[1], viewer.id, now]);
+        return send(200, { read: true });
+      }
+      if (pathname === '/api/notifications/read-all') {
+        await db.query('UPDATE torn_lucky_draw.notifications SET read_at = $2 WHERE player_id = $1 AND read_at IS NULL', [viewer.id, now]);
+        return send(200, { read: true });
+      }
+
       if (pathname === '/api/draws') {
         const title = typeof body.title === 'string' ? body.title.trim() : '';
         const description = typeof body.description === 'string' ? body.description.trim() : '';
@@ -360,6 +430,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           await db.query(
             'INSERT INTO torn_lucky_draw.campaigns (id, title, description, closes_at, creator_id) VALUES ($1, $2, $3, $4, $5)',
             [id, title, description, closesAt, viewer.id],
+          );
+          await db.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [id, viewer.id, 'campaign_created', 'public', JSON.stringify({ title }), now],
           );
           return send(201, { id });
         }
@@ -462,6 +536,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           await tx.query(
             'INSERT INTO torn_lucky_draw.sync_state (campaign_id, owner_player_id, parameters) VALUES ($1, $2, $3)',
             [id, viewer.id, syncParameters],
+          );
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [id, viewer.id, 'campaign_created', 'public', JSON.stringify({ title }), now],
           );
         });
         return send(201, { id, entryToken });
