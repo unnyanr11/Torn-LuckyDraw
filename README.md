@@ -1,21 +1,24 @@
 # Torn Lucky Draw
 
-A standalone free-entry adaptation of Torn Helper's Lucky Draw. It reuses Torn Helper's invitation links and Torn API identity verification approach. One verified Torn player gets one entry per draw. The configured host creates draws with a closing date. The server selects one winner at random after closing and displays the result publicly. Draws with zero entries close without a winner.
+A standalone free-entry adaptation of Torn Helper's Lucky Draw. One verified Torn player gets one entry per draw. The host sets a closing time, and after closing the server randomly selects and publishes one winner. A draw with zero entries closes without a winner.
 
-## Run locally
+## Database
 
-Use Node.js 24 or later.
+The app uses the [LuckyDraw Supabase project](https://supabase.com/dashboard/project/qqbjuuxdktkbarcrzxjm). The schema in `database/001_lucky_draw.sql` has been applied to that project. It stores campaigns, entries, sessions, and sign-in limits in a private schema. Torn API keys are used to verify identity and discarded.
 
-```sh
-DRAW_HOST_TORN_ID=123456 npm start
-```
+## Run the app
 
-Replace the example Torn ID with yours and open http://localhost:3000. Sign in using a Torn key that can access your basic identity and key information. The key is sent to Torn over HTTPS for sign-in and discarded. The app keeps an expiring session cookie.
+Use Node.js 24 or later and run `npm ci`. In the Supabase dashboard, open **Connect** and use the PostgreSQL session pooler connection string. Supply its database password through the hosting provider's secret settings or an untracked local environment. Set the following server environment variables.
 
-## Hosting
+| Variable | Value |
+| --- | --- |
+| `DRAW_DATABASE_URL` | LuckyDraw PostgreSQL connection string with its database password |
+| `DRAW_HOST_TORN_ID` | The host's Torn player ID |
+| `PUBLIC_ORIGIN` | Public HTTPS origin. Defaults to `http://localhost:3000` for local use on the default port |
+| `PORT` | Server port, defaults to 3000 |
 
-Run the app as a long-running Node service with an HTTPS reverse proxy and persistent storage. Set `PUBLIC_ORIGIN` to the site's HTTPS origin, `DRAW_HOST_TORN_ID` to the host's Torn ID, and `DRAW_DB` to a writable path on the persistent volume. `PORT` defaults to 3000. Start with `npm start`. Back up the database using SQLite's backup facilities. The database holds draws, entries, and session records. The server completes overdue draws on startup through its scheduler and when the draws list is opened.
+Start with `npm start`. A long-running Node process checks for due draws and also processes them when the list is requested. Serve the production app through HTTPS.
 
-Entries are recorded on the site after Torn API-key sign-in. Players enter without sending items or currency. Winner announcements appear on the draw page. Prize delivery, if any, happens separately from the site.
+Entries are recorded on the site after Torn API-key sign-in. Players enter without sending items or currency. Prize delivery, if any, happens separately from the site.
 
-Run `npm test` for the local integration checks. They use a simulated Torn API.
+Run `npm test` for integration checks with embedded PostgreSQL and a simulated Torn API.

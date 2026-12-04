@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { createApp, verifyTornIdentity } from './server.mjs';
@@ -18,12 +20,25 @@ test('Torn identity verification checks the player against the key owner', async
 
 test('free entries are durable across sessions and the scheduled result is public', async t => {
   const origin = 'http://localhost';
+  const postgres = new PGlite();
+  await postgres.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
+  await postgres.exec(readFileSync(new URL('./database/001_lucky_draw.sql', import.meta.url), 'utf8'));
+  const database = {
+    async query(sql, values) {
+      const result = await postgres.query(sql, values);
+      return { ...result, rowCount: result.affectedRows };
+    },
+    transaction: postgres.transaction.bind(postgres),
+  };
   const server = createApp({
-    database: ':memory:', origin, hostId: 1,
+    database, origin, hostId: 1,
     verify: async key => ({ id: Number(key), name: 'Player ' + key }),
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await postgres.close();
+  });
   const base = 'http://127.0.0.1:' + server.address().port;
   const post = (path, body, cookie = '', requestOrigin = origin) => fetch(base + path, {
     method: 'POST',
