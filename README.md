@@ -1,10 +1,10 @@
 # Torn Lucky Draw
 
-A standalone free-entry adaptation of Torn Helper's Lucky Draw. One verified Torn player gets one entry per draw. The host sets a closing time, and after closing the server randomly selects and publishes one winner. A draw with zero entries closes without a winner.
+A standalone free-entry adaptation of Torn Helper's Lucky Draw. One verified Torn player gets one entry per draw. Any verified player can create a draw and set its closing time. Creators can enter other draws. After closing, the server randomly selects and publishes one winner. A draw with zero entries closes without a winner.
 
 ## Database
 
-The app uses the [LuckyDraw Supabase project](https://supabase.com/dashboard/project/qqbjuuxdktkbarcrzxjm). The schema in `database/001_lucky_draw.sql` has been applied to that project. It stores campaigns, entries, sessions, and sign-in limits in a private schema. Torn API keys are used to verify identity and discarded.
+The app uses the [LuckyDraw Supabase project](https://supabase.com/dashboard/project/qqbjuuxdktkbarcrzxjm). Apply the SQL files in `database/` in numeric order when setting up a new database. The creator migration leaves existing draws without a recorded creator. It stores campaigns, entries, sessions, and sign-in limits in a private schema. Torn API keys are used to verify identity and discarded.
 
 ## Run the app
 
@@ -13,7 +13,6 @@ Use Node.js 24 or later and run `npm ci`. In the Supabase dashboard, open **Conn
 | Variable | Value |
 | --- | --- |
 | `DRAW_DATABASE_URL` | LuckyDraw PostgreSQL connection string with its database password |
-| `DRAW_HOST_TORN_ID` | The host's Torn player ID |
 | `PUBLIC_ORIGIN` | Public HTTPS origin. Defaults to `http://localhost:3000` for local use on the default port |
 | `PORT` | Server port, defaults to 3000 |
 

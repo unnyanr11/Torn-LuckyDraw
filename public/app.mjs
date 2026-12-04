@@ -27,7 +27,7 @@ async function act(button, task) {
   finally { button.disabled = false; }
 }
 
-function card(draw, viewer, host) {
+function card(draw, viewer) {
   const node = element('article', '');
   node.append(element('h3', draw.title));
   if (draw.description) node.append(element('p', draw.description));
@@ -36,7 +36,7 @@ function card(draw, viewer, host) {
     node.append(element('p', draw.winner_id ? `Winner: ${draw.winner_name} [${draw.winner_id}]` : 'Closed with no entries.'));
   } else if (draw.entered) {
     node.append(element('p', 'Your entry is confirmed.'));
-  } else if (viewer && !host && draw.closes_at > Date.now()) {
+  } else if (viewer && !draw.is_creator && draw.closes_at > Date.now()) {
     const enter = element('button', 'Enter free');
     enter.onclick = () => act(enter, async () => {
       await request('/api/draws/' + draw.id + '/enter', {});
@@ -55,14 +55,14 @@ function card(draw, viewer, host) {
 
 async function refresh() {
   const requested = ++revision;
-  const { viewer, host, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');
+  const { viewer, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');
   if (requested !== revision) return;
   $('login').hidden = Boolean(viewer);
   $('account').hidden = !viewer;
-  $('host').hidden = !host;
+  $('host').hidden = !viewer;
   $('player').textContent = viewer ? `Signed in as ${viewer.name} [${viewer.id}]` : '';
   const ordered = [...campaigns].sort((a, b) => Number(b.id === invitation) - Number(a.id === invitation));
-  $('draws').replaceChildren(...(ordered.length ? ordered.map(draw => card(draw, viewer, host)) : [element('p', 'No draws yet.')]));
+  $('draws').replaceChildren(...(ordered.length ? ordered.map(draw => card(draw, viewer)) : [element('p', 'No draws yet.')]));
 }
 
 $('login').onsubmit = event => {

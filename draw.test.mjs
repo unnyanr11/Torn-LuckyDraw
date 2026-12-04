@@ -23,6 +23,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   const postgres = new PGlite();
   await postgres.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
   await postgres.exec(readFileSync(new URL('./database/001_lucky_draw.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/002_draw_creators.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -31,7 +32,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     transaction: postgres.transaction.bind(postgres),
   };
   const server = createApp({
-    database, origin, hostId: 1,
+    database, origin,
     verify: async key => ({ id: Number(key), name: 'Player ' + key }),
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -54,7 +55,11 @@ test('free entries are durable across sessions and the scheduled result is publi
   const host = await login('1');
   const player = await login('2');
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
-  assert.equal((await post('/api/draws', draw, player)).status, 403);
+  assert.equal((await post('/api/draws', draw)).status, 401);
+  const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
+  assert.equal(other.status, 201);
+  const otherId = (await other.json()).id;
+  assert.equal((await post('/api/draws/' + otherId + '/enter', {}, host)).status, 200);
   const created = await post('/api/draws', draw, host);
   assert.equal(created.status, 201);
   const { id } = await created.json();
@@ -66,7 +71,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal((await post(entry, {}, await login('2'))).status, 200);
   await new Promise(resolve => setTimeout(resolve, Math.max(0, draw.closesAt - Date.now()) + 50));
   assert.equal((await post(entry, {}, await login('3'))).status, 409);
-  const results = async () => (await fetch(base + '/api/draws').then(r => r.json())).campaigns[0];
+  const results = async () => (await fetch(base + '/api/draws').then(r => r.json())).campaigns.find(draw => draw.id === id);
   const winner = await results();
   assert.equal(winner.entry_count, 1);
   assert.equal(winner.winner_id, 2);

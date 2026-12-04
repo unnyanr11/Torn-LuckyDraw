@@ -56,7 +56,7 @@ export async function verifyTornIdentity(key, fetcher = fetch) {
   return { id, name };
 }
 
-export function createRequestHandler({ database: db, origin, hostId, verify = verifyTornIdentity, serveAssets = false }) {
+export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false }) {
   const assets = serveAssets ? loadAssets() : new Map();
   const cookie = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
 
@@ -110,14 +110,15 @@ export function createRequestHandler({ database: db, origin, hostId, verify = ve
         await processDue(now);
         const { rows } = await db.query(`
           SELECT row_to_json(draw) AS campaign FROM (
-            SELECT c.*,
+            SELECT c.id, c.title, c.description, c.closes_at, c.drawn_at, c.winner_id, c.winner_name,
+              coalesce(c.creator_id = $1, false) AS is_creator,
               (SELECT count(*) FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id) AS entry_count,
               EXISTS(SELECT 1 FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id AND e.player_id = $1) AS entered
             FROM torn_lucky_draw.campaigns c
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
           ) draw
         `, [viewer?.id ?? 0, url.searchParams.get('draw')]);
-        return send(200, { viewer, host: viewer?.id === hostId, campaigns: rows.map(row => row.campaign) });
+        return send(200, { viewer, campaigns: rows.map(row => row.campaign) });
       }
 
       if (req.method !== 'POST') throw new RequestError(404, 'Page not found.');
@@ -155,7 +156,6 @@ export function createRequestHandler({ database: db, origin, hostId, verify = ve
 
       if (!viewer) throw new RequestError(401, 'Sign in with your Torn API key first.');
       if (pathname === '/api/draws') {
-        if (viewer.id !== hostId) throw new RequestError(403, 'Only the configured host can create draws.');
         const title = typeof body.title === 'string' ? body.title.trim() : '';
         const description = typeof body.description === 'string' ? body.description.trim() : '';
         const closesAt = body.closesAt;
@@ -164,8 +164,8 @@ export function createRequestHandler({ database: db, origin, hostId, verify = ve
           throw new RequestError(400, 'Enter a title and a future closing time.');
         }
         const id = randomUUID();
-        await db.query('INSERT INTO torn_lucky_draw.campaigns (id, title, description, closes_at) VALUES ($1, $2, $3, $4)',
-          [id, title, description, closesAt]);
+        await db.query('INSERT INTO torn_lucky_draw.campaigns (id, title, description, closes_at, creator_id) VALUES ($1, $2, $3, $4, $5)',
+          [id, title, description, closesAt, viewer.id]);
         return send(201, { id });
       }
 
@@ -174,7 +174,7 @@ export function createRequestHandler({ database: db, origin, hostId, verify = ve
       const id = match[1];
       await db.transaction(async tx => {
         const { rows: [draw] } = await tx.query(
-          'SELECT closes_at, drawn_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE', [id],
+          'SELECT closes_at, drawn_at, creator_id FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE', [id],
         );
         if (!draw) throw new RequestError(404, 'Draw not found.');
         const entry = await tx.query(
@@ -182,7 +182,7 @@ export function createRequestHandler({ database: db, origin, hostId, verify = ve
         );
         if (entry.rows.length) return;
         if (draw.drawn_at !== null || draw.closes_at <= Date.now()) throw new RequestError(409, 'This draw has closed.');
-        if (viewer.id === hostId) throw new RequestError(403, 'Hosts cannot enter their own draws.');
+        if (String(viewer.id) === String(draw.creator_id)) throw new RequestError(403, 'Hosts cannot enter their own draws.');
         await tx.query('INSERT INTO torn_lucky_draw.entries VALUES ($1, $2, $3)', [id, viewer.id, viewer.name]);
       });
       return send(200, { entered: true });
