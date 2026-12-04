@@ -241,12 +241,30 @@ async function showCampaignDetails(draw, trigger) {
           `Status: ${submission.status} · ${new Date(Number(submission.created_at)).toLocaleString()}`);
       }
     }
-    if (data.receipts?.length) {
-      const receipts = detailSection(root, data.isHost ? 'Received transfers' : 'Your transfer receipts');
-      for (const receipt of data.receipts) {
-        const item = detailItem(receipts,
-          `Player ${receipt.sender_player_id} · ${receipt.state}`,
-          `${receipt.kind} · ${new Date(Number(receipt.received_at)).toLocaleString()} · ${JSON.stringify(receipt.assets)} · ${receipt.reason ?? ''}`);
+    if (campaign.entry_mode === 'transfer' && (data.isHost || data.receipts?.length)) {
+      const receipts = detailSection(
+        root,
+        data.isHost ? `All saved Torn logs (${data.receipts.length})` : 'Your saved transfer logs',
+        data.isHost
+          ? 'Every matching received-transfer log currently stored for this campaign. Logs are listed newest first.'
+          : 'Only your own matching transfer logs are shown here.',
+      );
+      if (!data.receipts?.length) {
+        receipts.append(element('p', 'No matching Torn logs have been saved for this campaign yet.'));
+      }
+      for (const receipt of data.receipts ?? []) {
+        const timestamp = new Date(Number(receipt.received_at)).toLocaleString();
+        const summary = [
+          `Torn log ID: ${receipt.log_id}`,
+          `Sender: ${receipt.sender_player_id}`,
+          `Received: ${timestamp}`,
+          `Type: ${receipt.kind}`,
+          `Assets: ${JSON.stringify(receipt.assets)}`,
+          `Status: ${receipt.state}`,
+          receipt.reason ? `Reason: ${receipt.reason}` : '',
+          receipt.message ? `Transfer message: ${receipt.message}` : '',
+        ].filter(Boolean).join(' · ');
+        const item = detailItem(receipts, `Player ${receipt.sender_player_id} · ${receipt.state}`, summary);
         if (data.isHost && ['awaiting_eligibility', 'counted'].includes(receipt.state)) {
           const exclude = element('button', receipt.state === 'counted' ? 'Reject entry and queue refund' : 'Exclude and queue refund');
           exclude.className = 'secondary';
