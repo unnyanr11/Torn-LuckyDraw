@@ -422,6 +422,76 @@ $('logout').onclick = event => act(event.currentTarget, async () => {
 
 const createForm = $('create');
 const transferOptions = $('transfer-options');
+const tierEditor = $('prize-tier-editor');
+const tierSummary = $('prize-tier-summary');
+
+function updateTierSummary() {
+  const poolMode = createForm.elements.prizeMode.value === 'pool';
+  const rows = [...tierEditor.querySelectorAll('.prize-tier-row')];
+  if (poolMode) {
+    const total = rows.reduce((sum, row) => sum + (Number(row.querySelector('[data-tier-value]').value) || 0), 0);
+    tierSummary.textContent = `Total allocation: ${total.toFixed(2)}% of the collected pool · ${Math.max(0, 100 - total).toFixed(2)}% unallocated`;
+    tierSummary.dataset.over = String(total > 100);
+  } else {
+    tierSummary.textContent = `${rows.length} fixed prize tier${rows.length === 1 ? '' : 's'} · each tier is awarded to a different verified player`;
+    delete tierSummary.dataset.over;
+  }
+}
+
+function addPrizeTier(value = {}) {
+  if (tierEditor.children.length >= 50) {
+    $('create-status').textContent = 'You can configure up to 50 prize tiers.';
+    return;
+  }
+  const poolMode = createForm.elements.prizeMode.value === 'pool';
+  const row = element('div', '');
+  row.className = 'prize-tier-row';
+  row.append(element('span', '#' + (tierEditor.children.length + 1)));
+  if (poolMode) {
+    const input = document.createElement('input');
+    input.type = 'number'; input.min = '0.01'; input.max = '100'; input.step = '0.01';
+    input.value = value.percentage ?? '10';
+    input.placeholder = 'Percentage'; input.setAttribute('aria-label', 'Prize percentage');
+    input.dataset.tierValue = 'true';
+    row.append(input, element('span', '% of pool'));
+  } else {
+    const item = document.createElement('input');
+    item.type = 'text'; item.maxLength = 100; item.required = true;
+    item.placeholder = 'Prize item (e.g. Xanax)'; item.value = value.item ?? '';
+    item.setAttribute('aria-label', 'Prize item'); item.dataset.tierItem = 'true';
+    const quantity = document.createElement('input');
+    quantity.type = 'number'; quantity.min = '1'; quantity.max = '1000000000000'; quantity.step = '1';
+    quantity.value = value.quantity ?? '1'; quantity.required = true;
+    quantity.placeholder = 'Quantity'; quantity.setAttribute('aria-label', 'Prize quantity');
+    quantity.dataset.tierValue = 'true';
+    row.append(item, quantity);
+  }
+  const remove = element('button', 'Remove');
+  remove.type = 'button'; remove.className = 'secondary';
+  remove.onclick = () => { row.remove(); renumberPrizeTiers(); };
+  row.append(remove);
+  tierEditor.append(row);
+  updateTierSummary();
+}
+
+function renumberPrizeTiers() {
+  [...tierEditor.children].forEach((row, index) => { row.firstElementChild.textContent = '#' + (index + 1); });
+  updateTierSummary();
+}
+
+function renderPrizeTiers() {
+  tierEditor.replaceChildren();
+  const poolMode = createForm.elements.prizeMode.value === 'pool';
+  addPrizeTier(poolMode ? { percentage: 50 } : { item: '', quantity: 1 });
+  addPrizeTier(poolMode ? { percentage: 25 } : { item: '', quantity: 1 });
+  updateTierSummary();
+}
+
+$('add-prize-tier').addEventListener('click', () => addPrizeTier());
+tierEditor.addEventListener('input', updateTierSummary);
+createForm.elements.prizeMode.addEventListener('change', renderPrizeTiers);
+renderPrizeTiers();
+
 const updateCreateMode = () => {
   const transfer = createForm.elements.entryMode.value === 'transfer';
   transferOptions.hidden = !transfer;
@@ -448,16 +518,26 @@ $('create').onsubmit = event => {
     let body = { title: title.value, description: description.value };
     if (form.elements.entryMode.value === 'transfer') {
       const prizeMode = form.elements.prizeMode.value;
-      const rawTiers = form.elements.prizeTiers.value.split(prizeMode === 'pool' ? /[,\s]+/ : ',').map(value => value.trim()).filter(Boolean);
-      let prizes;
+      const rows = [...tierEditor.querySelectorAll('.prize-tier-row')];
+      if (!rows.length) throw new Error('Add at least one prize tier.');
+      const prizes = rows.map((row, index) => {
+        if (prizeMode === 'pool') {
+          const percentage = Number(row.querySelector('[data-tier-value]').value);
+          if (!Number.isFinite(percentage) || percentage <= 0 || percentage > 100) {
+            throw new Error(`Enter a valid percentage for prize tier #${index + 1}.`);
+          }
+          return { percentage };
+        }
+        const item = row.querySelector('[data-tier-item]').value.trim();
+        const quantity = Number(row.querySelector('[data-tier-value]').value);
+        if (!item || !Number.isSafeInteger(quantity) || quantity < 1) {
+          throw new Error(`Enter an item and whole positive quantity for prize tier #${index + 1}.`);
+        }
+        return { item, quantity };
+      });
       if (prizeMode === 'pool') {
-        prizes = rawTiers.map(percentage => ({ percentage: Number(percentage) }));
-      } else {
-        prizes = rawTiers.map(value => {
-          const split = value.lastIndexOf(':');
-          if (split < 1) throw new Error('Use Item:Quantity for each fixed prize tier.');
-          return { item: value.slice(0, split).trim(), quantity: Number(value.slice(split + 1).trim()) };
-        });
+        const total = prizes.reduce((sum, prize) => sum + prize.percentage, 0);
+        if (total > 100.000001) throw new Error('Prize percentages cannot exceed 100% in total.');
       }
       body = {
         ...body,
@@ -478,6 +558,7 @@ $('create').onsubmit = event => {
     }
     const created = await request('/api/draws', body);
     form.reset();
+    renderPrizeTiers();
     updateCreateMode();
     dialog.close();
     status(created.entryToken
