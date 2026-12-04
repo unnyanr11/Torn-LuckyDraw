@@ -45,6 +45,8 @@ WHERE entry_token IS NULL;
 
 ALTER TABLE torn_lucky_draw.campaigns
   ALTER COLUMN entry_token SET NOT NULL;
+ALTER TABLE torn_lucky_draw.campaigns
+  ALTER COLUMN entry_token SET DEFAULT ('TH-' || upper(substr(md5(gen_random_uuid()::text), 1, 20)));
 
 CREATE TABLE IF NOT EXISTS torn_lucky_draw.submissions (
   id uuid PRIMARY KEY,
