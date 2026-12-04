@@ -78,11 +78,14 @@ h3 { font-size: 1.15rem; letter-spacing: -.025em; }
 .signin #register { display: grid; align-items: stretch; }
 .form-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
 label { display: grid; gap: .35rem; color: #d6d7e0; font-size: .82rem; }
-input, textarea, button { font: inherit; }
-input, textarea {
+input, textarea, select, button { font: inherit; }
+input, textarea, select {
   width: 100%; min-width: 0; padding: .58rem .7rem; border: 1px solid #ffffff32;
   border-radius: 8px; background: #0c0d12; color: #f6f6f8;
 }
+select { color-scheme: dark; }
+.transfer-options { display: grid; gap: .8rem; padding: .9rem; border: 1px solid var(--line); border-radius: 12px; background: #0b0c1180; }
+.form-note { color: var(--muted); font-size: .82rem; }
 textarea { min-height: 5rem; resize: vertical; }
 button {
   min-height: 40px; color: inherit; cursor: pointer; border: 1px solid transparent; border-radius: 8px;
