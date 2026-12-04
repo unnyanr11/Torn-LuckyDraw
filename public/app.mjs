@@ -152,13 +152,29 @@ async function showCampaignDetails(draw, trigger) {
       campaign.closes_at ? 'Closes ' + new Date(Number(campaign.closes_at)).toLocaleString() : 'Waiting for the minimum entry threshold');
     if (campaign.reveal_at) detailItem(overview, 'Winner reveal', new Date(Number(campaign.reveal_at)).toLocaleString());
     if (campaign.cancellation_reason) detailItem(overview, 'Cancellation reason', campaign.cancellation_reason);
-    if (data.isHost && data.entryToken) {
+    if (data.entryToken) {
       detailItem(overview, 'Transfer message token', data.entryToken + ' — include this exact token in every Torn transfer message');
     }
     if (data.isHost && data.sync) {
       detailItem(overview, 'Log sync', data.sync.checked_through
         ? 'Checked through ' + new Date(Number(data.sync.checked_through) * 1000).toLocaleString()
         : 'No received logs checked yet');
+    }
+    if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost &&
+        campaign.drawn_at === null && campaign.cancelled_at === null &&
+        (campaign.closes_at == null || Number(campaign.closes_at) > Date.now())) {
+      const enrollment = detailSection(root, 'Participation');
+      if (data.enrolled) {
+        detailItem(enrollment, 'You are enrolled', 'Send the required entry asset directly in Torn and include the campaign token above in the transfer message.');
+      } else {
+        const enroll = element('button', 'Enroll in campaign');
+        enroll.className = 'primary';
+        enroll.onclick = () => act(enroll, async () => {
+          await request('/api/draws/' + draw.id + '/enroll', {});
+          await showCampaignDetails(draw, trigger);
+        });
+        enrollment.append(enroll);
+      }
     }
     if (data.isHost && campaign.entry_mode === 'transfer' && campaign.drawn_at === null && campaign.cancelled_at === null) {
       const actions = detailSection(root, 'Host actions');
