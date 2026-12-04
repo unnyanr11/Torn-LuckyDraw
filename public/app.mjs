@@ -213,8 +213,8 @@ async function showCampaignDetails(draw, trigger) {
         const item = detailItem(receipts,
           `Player ${receipt.sender_player_id} · ${receipt.state}`,
           `${receipt.kind} · ${new Date(Number(receipt.received_at)).toLocaleString()} · ${JSON.stringify(receipt.assets)} · ${receipt.reason ?? ''}`);
-        if (data.isHost && receipt.state === 'awaiting_eligibility') {
-          const exclude = element('button', 'Exclude and queue refund');
+        if (data.isHost && ['awaiting_eligibility', 'counted'].includes(receipt.state)) {
+          const exclude = element('button', receipt.state === 'counted' ? 'Reject entry and queue refund' : 'Exclude and queue refund');
           exclude.className = 'secondary';
           exclude.onclick = () => {
             const note = window.prompt('Why should this transfer be excluded?');
