@@ -243,7 +243,8 @@ async function showCampaignDetails(draw, trigger) {
     const data = await request('/api/draws/' + draw.id);
     const campaign = data.campaign;
     root.replaceChildren();
-    const overview = detailSection(root, 'Campaign status');
+    root.classList.toggle('campaign-details-host', Boolean(data.isHost));
+    const overview = detailSection(root, 'Campaign overview');
     detailItem(overview, campaign.title, campaign.description || 'No description');
     detailItem(overview, 'Who can participate', campaignAudienceLabel(campaign));
     detailItem(overview,
