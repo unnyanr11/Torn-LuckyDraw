@@ -165,6 +165,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               c.deposit_mode, c.maximum_deposit, c.minimum_entries, c.days_after_threshold,
               c.threshold_reached_at, c.closing_policy, c.reveal_at, c.reveal_delay_hours,
               c.cancelled_at, c.cancellation_reason, c.pool_quantity, c.fair_entry_rules,
+              c.entry_token,
               coalesce(c.creator_id = $1, false) AS is_creator,
               (SELECT count(*) FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id) AS entry_count,
               (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'approved') AS verified_entries,
