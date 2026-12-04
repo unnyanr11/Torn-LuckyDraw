@@ -247,7 +247,7 @@ export async function syncCampaignPage({ database: db, campaignId, ownerId, cred
       limit: '100',
     };
     await tx.query(
-      'UPDATE torn_lucky_draw.sync_state SET parameters = $2, checked_through = coalesce($3, checked_through), has_more = $4 WHERE campaign_id = $1',
+      'UPDATE torn_lucky_draw.sync_state SET parameters = $2, checked_through = coalesce($3, checked_through), has_more = $4, last_error = NULL WHERE campaign_id = $1',
       [campaignId, nextParameters, completedThrough, next !== null],
     );
   });
