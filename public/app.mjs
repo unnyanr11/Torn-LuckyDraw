@@ -81,15 +81,37 @@ function card(draw, viewer) {
   node.append(element('p', campaignAudienceLabel(draw)));
   if (draw.entry_mode === 'transfer') {
     const verified = Number(draw.verified_entries ?? 0);
-    node.append(element('p', `${verified} / ${draw.minimum_entries} verified entries · ${draw.quantity_per_ticket} ${draw.entry_item} per entry`));
-    if (Number(draw.pending_entries ?? 0) > 0) node.append(element('p', `${draw.pending_entries} transfers awaiting eligibility`));
-    node.append(element('p', draw.closes_at
+    const info = element('div', '');
+    info.className = 'campaign-card-info';
+    const progress = element('div', '');
+    progress.className = 'campaign-progress';
+    progress.append(
+      element('strong', `${verified} / ${draw.minimum_entries}`),
+      element('span', 'verified entries'),
+    );
+    const asset = element('span', `${draw.quantity_per_ticket} ${draw.entry_item} per entry`);
+    asset.className = 'campaign-chip campaign-chip-entry';
+    info.append(progress, asset);
+    if (Number(draw.pending_entries ?? 0) > 0) {
+      const pending = element('span', `${draw.pending_entries} transfers awaiting eligibility`);
+      pending.className = 'campaign-chip campaign-chip-pending';
+      info.append(pending);
+    }
+    const timing = element('p', draw.closes_at
       ? 'Entries close ' + new Date(draw.closes_at).toLocaleString()
-      : 'Waiting for the minimum verified entries.'));
-    node.append(element('p', draw.deposit_mode === 'range'
-      ? `Entry deposit: ${draw.quantity_per_ticket}–${draw.maximum_deposit} ${draw.entry_item}`
-      : `Entry deposit: ${draw.quantity_per_ticket} ${draw.entry_item}`));
-    node.append(element('p', 'Prizes: ' + prizeSummary(draw)));
+      : 'Waiting for the minimum verified entries.');
+    timing.className = 'campaign-timing';
+    info.append(timing);
+    const deposit = element('div', '');
+    deposit.className = 'campaign-deposit';
+    deposit.append(element('span', 'ENTRY'), element('strong', draw.deposit_mode === 'range'
+      ? `${draw.quantity_per_ticket}–${draw.maximum_deposit} ${draw.entry_item}`
+      : `${draw.quantity_per_ticket} ${draw.entry_item}`));
+    const rewards = element('div', '');
+    rewards.className = 'campaign-rewards';
+    rewards.append(element('span', 'REWARD BREAKDOWN'), element('p', prizeSummary(draw)));
+    info.append(deposit, rewards);
+    node.append(info);
   } else {
     node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
   }
@@ -122,8 +144,12 @@ function card(draw, viewer) {
   details.onclick = () => showCampaignDetails(draw, details);
   node.append(details);
   if (draw.entry_mode === 'transfer' && draw.entry_token) {
-    const token = detailItem(node, 'Torn transfer message code', draw.entry_token + ' — paste this exact code into the message when sending your entry item.');
-    token.classList.add('campaign-entry-code');
+    const token = element('section', '');
+    token.className = 'campaign-entry-code';
+    token.append(element('span', 'TORN TRANSFER MESSAGE CODE'));
+    token.append(element('strong', draw.entry_token));
+    token.append(element('p', 'Paste this exact code into the message when sending your entry item.'));
+    node.append(token);
   }
   const shareUrl = drawInvitationLink(location.href, draw.id);
   const share = element('div', '');
