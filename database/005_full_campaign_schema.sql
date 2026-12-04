@@ -39,6 +39,9 @@ ALTER TABLE torn_lucky_draw.campaigns
   ADD COLUMN IF NOT EXISTS pool_quantity bigint NOT NULL DEFAULT 0
     CHECK (pool_quantity >= 0);
 
+-- Threshold-based campaigns remain open-ended until their verified-entry threshold is reached.
+ALTER TABLE torn_lucky_draw.campaigns ALTER COLUMN closes_at DROP NOT NULL;
+
 UPDATE torn_lucky_draw.campaigns
 SET entry_token = 'TH-' || upper(substr(md5(id::text), 1, 20))
 WHERE entry_token IS NULL;
