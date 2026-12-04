@@ -10,6 +10,7 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const expiry = 12 * 60 * 60 * 1000;
 const loadAssets = () => new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/campaign', ['index.html', 'text/html; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
   ['/motion.mjs', ['motion.mjs', 'text/javascript; charset=utf-8']],
   ['/draw-invitation.mjs', ['draw-invitation.mjs', 'text/javascript; charset=utf-8']],
@@ -251,7 +252,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           : null;
         return send(200, {
           campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(enrollment),
-          entryToken: campaign.entry_token,
+          entryToken: isHost || Boolean(enrollment) ? campaign.entry_token : null,
           submissions: submissions.rows, receipts: receipts.rows,
           refunds: refunds.rows, winners: winners.rows, sync,
         });
