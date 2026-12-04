@@ -71,149 +71,34 @@ function prizeSummary(draw) {
 
 function card(draw, viewer) {
   const node = element('article', '');
-  node.className = 'surface draw-card';
+  node.className = 'surface draw-card draw-card-compact';
   const edge = element('span', '');
   edge.className = 'light-edge';
   edge.setAttribute('aria-hidden', 'true');
   node.append(edge);
+
   node.append(element('h3', draw.title));
-  if (draw.description) node.append(element('p', draw.description));
-  const isHost = Boolean(viewer && draw.is_creator);
-  if (!isHost) node.append(element('p', campaignAudienceLabel(draw)));
-  if (draw.entry_mode === 'transfer' && !isHost) {
-    const verified = Number(draw.verified_entries ?? 0);
-    const info = element('div', '');
-    info.className = 'campaign-card-info';
-    const progress = element('div', '');
-    progress.className = 'campaign-progress';
-    progress.append(
-      element('strong', `${verified} / ${draw.minimum_entries}`),
-      element('span', 'verified entries'),
-    );
-    const asset = element('span', `${draw.quantity_per_ticket} ${draw.entry_item} per entry`);
-    asset.className = 'campaign-chip campaign-chip-entry';
-    info.append(progress, asset);
-    if (Number(draw.pending_entries ?? 0) > 0) {
-      const pending = element('span', `${draw.pending_entries} transfers awaiting eligibility`);
-      pending.className = 'campaign-chip campaign-chip-pending';
-      info.append(pending);
-    }
-    const timing = element('p', draw.closes_at
-      ? 'Entries close ' + new Date(draw.closes_at).toLocaleString()
-      : 'Waiting for the minimum verified entries.');
-    timing.className = 'campaign-timing';
-    info.append(timing);
-    const deposit = element('div', '');
-    deposit.className = 'campaign-deposit';
-    deposit.append(element('span', 'ENTRY'), element('strong', draw.deposit_mode === 'range'
-      ? `${draw.quantity_per_ticket}–${draw.maximum_deposit} ${draw.entry_item}`
-      : `${draw.quantity_per_ticket} ${draw.entry_item}`));
-    const rewards = element('div', '');
-    rewards.className = 'campaign-rewards';
-    rewards.append(element('span', 'REWARD BREAKDOWN'), element('p', prizeSummary(draw)));
-    info.append(deposit, rewards);
-    node.append(info);
-  } else if (draw.entry_mode !== 'transfer') {
-    node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
+  if (draw.description) {
+    const description = element('p', draw.description);
+    description.className = 'draw-card-description';
+    node.append(description);
   }
-  if (draw.cancelled_at !== null) {
-    const result = element('p', 'Campaign cancelled.');
-    result.className = 'result';
-    node.append(result);
-  } else if (draw.drawn_at !== null && draw.entry_mode === 'transfer' && draw.reveal_at && Number(draw.reveal_at) > Date.now()) {
-    const result = element('p', 'Winners sealed · Results reveal ' + new Date(draw.reveal_at).toLocaleString());
-    result.className = 'result';
-    node.append(result);
-  } else if (draw.drawn_at !== null) {
-    const result = element('p', draw.winner_id ? `Winner: ${draw.winner_name} [${draw.winner_id}]` : 'Closed with no entries.');
-    result.className = 'result';
-    node.append(result);
-  } else if (draw.entered) {
-    node.append(element('p', 'Your entry is confirmed.'));
-  } else if (draw.entry_mode !== 'transfer' && viewer && !draw.is_creator && draw.closes_at > Date.now()) {
-    const enter = element('button', 'Enter free');
-    enter.className = 'primary';
-    enter.onclick = () => act(enter, async () => {
-      await request('/api/draws/' + draw.id + '/enter', {});
-      status('Your entry is confirmed.');
-      await refresh();
-    });
-    node.append(enter);
-  }
+
+  const host = element('div', '');
+  host.className = 'draw-host';
+  host.append(element('span', 'Hosted by'));
+  const profile = element('a', `${draw.creator_name || 'Torn player'} [${draw.creator_id}]`);
+  profile.href = 'https://www.torn.com/profiles.php?XID=' + encodeURIComponent(draw.creator_id);
+  profile.target = '_blank';
+  profile.rel = 'noopener noreferrer';
+  profile.className = 'draw-host-profile';
+  host.append(profile);
+  node.append(host);
+
   const details = element('button', 'Campaign details');
   details.className = 'primary';
   details.onclick = () => showCampaignDetails(draw, details);
   node.append(details);
-  if (draw.entry_mode === 'transfer' && draw.entry_token && !isHost) {
-    const token = element('section', '');
-    token.className = 'campaign-entry-code';
-    token.append(element('span', 'TORN TRANSFER MESSAGE CODE'));
-    token.append(element('strong', draw.entry_token));
-    token.append(element('p', 'Paste this exact code into the message when sending your entry item.'));
-    const copyToken = element('button', 'Copy code');
-    copyToken.className = 'secondary campaign-copy-code';
-    copyToken.type = 'button';
-    copyToken.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(draw.entry_token);
-        copyToken.textContent = 'Copied!';
-        setTimeout(() => { copyToken.textContent = 'Copy code'; }, 1800);
-      } catch {
-        status('Select and copy the transfer code: ' + draw.entry_token);
-      }
-    };
-    token.append(copyToken);
-    node.append(token);
-  }
-  const shareUrl = drawInvitationLink(location.href, draw.id);
-  const share = element('div', '');
-  share.className = 'share-link';
-  const link = element('a', shareUrl);
-  link.href = shareUrl;
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  const copy = element('button', 'Copy link');
-  copy.className = 'secondary share-copy';
-  copy.type = 'button';
-  copy.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      copy.textContent = 'Copied!';
-      status('Shareable draw link copied.');
-      setTimeout(() => { copy.textContent = 'Copy link'; }, 1800);
-    } catch {
-      const field = document.createElement('textarea');
-      field.value = shareUrl;
-      field.setAttribute('readonly', '');
-      field.style.position = 'fixed';
-      field.style.opacity = '0';
-      document.body.append(field);
-      field.select();
-      const copied = document.execCommand('copy');
-      field.remove();
-      if (copied) {
-        copy.textContent = 'Copied!';
-        status('Shareable draw link copied.');
-        setTimeout(() => { copy.textContent = 'Copy link'; }, 1800);
-      } else {
-        status('Copy failed. Select and copy the shareable link.');
-      }
-    }
-  };
-  share.append(link, copy);
-  node.append(share);
-  if (viewer && !draw.is_creator) {
-    const report = element('button', 'Report draw');
-    report.className = 'secondary';
-    report.onclick = () => {
-      reportedDrawId = draw.id;
-      $('report-title').textContent = draw.title;
-      $('report-status').textContent = '';
-      $('report-form').reset();
-      openDialog(reportDialog, report);
-    };
-    node.append(report);
-  }
   return node;
 }
 
