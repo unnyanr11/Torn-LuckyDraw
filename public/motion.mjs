@@ -31,8 +31,10 @@ export function moveIndicator(indicator, button) {
 }
 
 export function openDialog(dialog, trigger) {
-  const from = trigger.getBoundingClientRect();
+  if (dialog.open) return;
+  const from = trigger?.getBoundingClientRect?.();
   dialog.showModal();
+  if (!from) return;
   const to = dialog.getBoundingClientRect();
   play(dialog, [
     { transform: `translate3d(${from.left + from.width / 2 - to.left - to.width / 2}px, ${from.top + from.height / 2 - to.top - to.height / 2}px, 0) scale(.92)`, opacity: 0 },

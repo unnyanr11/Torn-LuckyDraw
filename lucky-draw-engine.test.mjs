@@ -57,3 +57,22 @@ test('prize selection never gives two tiers to the same player', () => {
   assert.deepEqual(winners.map(w => w.quantity), [500, 250, 100]);
   assert.ok(winners.every(w => w.prize_item === 'Xanax'));
 });
+
+
+test('paused campaigns refund transfers received during the pause window', () => {
+  const decision = classifyReceivedTransfer({
+    campaign, receipt, entryItemId: 206, pausedAtReceipt: true,
+  });
+  assert.equal(decision.state, 'refund');
+  assert.match(decision.reason, /paused/);
+});
+
+test('seeded winner selection is reproducible and distinct', () => {
+  const players = Array.from({ length: 20 }, (_, i) => ({ player_id: i + 1, player_name: 'Player ' + (i + 1) }));
+  const prizes = [{ percentage: 50 }, { percentage: 25 }, { percentage: 10 }];
+  const first = choosePrizeWinners(players, prizes, 'pool', 1000, 'Xanax', 'test-seed');
+  const second = choosePrizeWinners(players, prizes, 'pool', 1000, 'Xanax', 'test-seed');
+  assert.deepEqual(first, second);
+  assert.equal(new Set(first.map(winner => winner.player_id)).size, 3);
+  assert.notDeepEqual(first, choosePrizeWinners(players, prizes, 'pool', 1000, 'Xanax', 'another-seed'));
+});

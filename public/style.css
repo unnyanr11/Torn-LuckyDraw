@@ -138,52 +138,353 @@ dialog form button { justify-self: start; }
 #report-status:not(:empty) { color: #d7ccff; margin-bottom: .65rem; }
 
 .campaign-dialog { width: min(100% - 32px, 680px); }
-#campaign-details-content { display: grid; gap: .85rem; }
-.detail-section { display: grid; gap: .55rem; padding: .85rem; border: 1px solid var(--line); border-radius: 12px; background: #0b0c1180; }
-.detail-section > p { color: var(--muted); font-size: .86rem; }
-.detail-row { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
-.detail-list { display: grid; gap: .55rem; }
-.detail-item { display: grid; gap: .2rem; padding: .65rem 0; border-top: 1px solid var(--line); }
-.detail-item:first-child { border-top: 0; padding-top: 0; }
-.detail-item p { color: var(--muted); font-size: .82rem; }
-.detail-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-
-.prize-tier-editor { display: grid; gap: .7rem; padding: .9rem; border: 1px solid var(--line); border-radius: 12px; background: #0b0c1180; }
-.prize-tier-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-.prize-tier-heading strong { font-size: .9rem; }
-.prize-tier-rows { display: grid; gap: .55rem; }
-.prize-tier-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; padding: .65rem; border: 1px solid #ffffff18; border-radius: 9px; background: #ffffff05; }
-.prize-tier-row:has([data-prize-item]) { grid-template-columns: minmax(0, 1fr) 100px auto; }
-.prize-tier-row input { min-height: 40px; }
-.prize-tier-row label { min-width: 0; }
-.prize-tier-row select { min-height: 40px; }
-.remove-tier { min-height: 40px; white-space: nowrap; }
-#prize-tier-summary.is-over-limit { color: #ff9b9b; }
-@media (max-width: 430px) {
-  .prize-tier-row:has([data-prize-item]) { grid-template-columns: minmax(0, 1fr) 84px; }
-  .prize-tier-row:has([data-prize-item]) .remove-tier { grid-column: 1 / -1; justify-self: end; }
+#campaign-details-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
 }
-
-
-.share-link {
+#campaign-details-content .detail-section {
+  min-width: 0;
+  padding: clamp(1rem, 2vw, 1.4rem);
+  border-radius: 16px;
+  border: 1px solid #ffffff18;
+  background: linear-gradient(145deg, #ffffff09, #ffffff03);
+  box-shadow: inset 0 1px 0 #ffffff0a;
+}
+#campaign-details-content .detail-section h3 {
+  color: #d8ceff;
+  font-size: 1rem;
+  font-weight: 750;
+  letter-spacing: -.02em;
+  margin-bottom: .45rem;
+}
+#campaign-details-content .detail-section:first-child .detail-item {
+  display: grid;
+  grid-template-columns: minmax(150px, .32fr) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 1.25rem;
+}
+#campaign-details-content .detail-item {
+  min-width: 0;
+  padding: .85rem 0;
+  border-bottom: 1px solid #ffffff12;
+}
+#campaign-details-content .detail-item:last-child { border-bottom: 0; }
+#campaign-details-content .detail-item strong {
+  color: #f0edff;
+  font-size: .88rem;
+}
+#campaign-details-content .detail-item p {
+  min-width: 0;
+  margin: 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+#campaign-details-content .detail-section:has(.campaign-entry-code),
+#campaign-details-content .detail-section:has(.detail-actions) {
+  grid-column: 1 / -1;
+}
+#campaign-details-content .detail-item button { margin-top: .45rem; }
+#campaign-details-content .detail-section > p { line-height: 1.55; }
+#campaign-details-content .detail-section:has(.enrollment-status) {
+  border-color: #8f7bdc55;
+  background: linear-gradient(120deg, #8f7bdc12, #ffffff04);
+}
+.enrollment-status-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: .55rem;
-  width: 100%;
-  margin-top: .35rem;
+  gap: .65rem .9rem;
+  margin: .8rem 0 1rem;
 }
-.draw-card .share-link a {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  margin: 0;
-  padding: .35rem 0;
+.enrollment-status-row p { color: #c2c3d0; margin: 0; }
+.enrollment-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: .35rem .8rem;
+  border: 1px solid;
+  border-radius: 999px;
+  font-size: .76rem;
+  font-weight: 850;
+  letter-spacing: .055em;
 }
-.share-copy {
-  flex: 0 0 auto;
-  min-height: 38px;
-  padding: .45rem .8rem;
+.enrollment-status.is-enrolled {
+  color: #9cf0bd;
+  background: #16a34a20;
+  border-color: #22c55e80;
+}
+.enrollment-status.is-not-enrolled {
+  color: #ffaaaa;
+  background: #dc262620;
+  border-color: #ef444480;
+}
+.enrollment-action { min-width: min(100%, 240px); }
+.campaign-details-host .detail-section:nth-child(n+2) {
+  border-top-color: #8f7bdc38;
+}
+@media (min-width: 900px) {
+  #campaign-details-content .detail-section:first-child .detail-item {
+    grid-template-columns: minmax(190px, .28fr) minmax(0, 1fr);
+  }
+}
+@media (max-width: 680px) {
+  #campaign-details-content { grid-template-columns: 1fr; }
+  #campaign-details-content .detail-section:first-child .detail-item {
+    grid-template-columns: 1fr;
+    row-gap: .3rem;
+  }
+  .campaign-dialog .dialog-head {
+    top: -1rem;
+    margin: -1rem -1rem .9rem;
+    padding: .8rem 1rem;
+  }
 }
 
-.detail-item p { overflow-wrap: anywhere; white-space: pre-wrap; }
+/* Minimal public campaign cards: all operational details live in Campaign details. */
+.draw-card-compact {
+  align-items: stretch;
+  gap: .75rem;
+  min-height: 0;
+  padding: clamp(1rem, 2.4vw, 1.35rem);
+}
+.draw-card-compact > h3 {
+  margin: 0;
+  font-size: 1.3rem;
+  letter-spacing: -.04em;
+}
+.draw-card-compact .draw-card-description {
+  color: #c1c2ce;
+  font-size: .92rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+.draw-host {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .5rem;
+  padding-top: .65rem;
+  border-top: 1px solid #ffffff14;
+  color: #aeb0bf;
+  font-size: .8rem;
+}
+.draw-host-profile {
+  color: #c9bbff;
+  font-weight: 650;
+  text-decoration: none;
+  text-underline-offset: .2em;
+}
+.draw-host-profile:hover { text-decoration: underline; color: #e3dbff; }
+.draw-card-compact > .primary {
+  align-self: flex-start;
+  margin-top: .1rem;
+  min-height: 42px;
+  padding-inline: 1rem;
+}
+
+
+/* Dedicated campaign page. Session state is supplied by the same secure
+   same-origin session cookie used on the main Lucky Draw page. */
+.campaign-page-mode .hero,
+.campaign-page-mode .draw-section,
+.campaign-page-mode #status {
+  display: none !important;
+}
+.campaign-page-mode main {
+  width: min(100% - 32px, 1040px);
+  min-height: 100vh;
+  padding-bottom: 3rem;
+}
+.campaign-page-mode .topbar {
+  margin-bottom: 1.5rem;
+}
+.campaign-page-mode #campaign-dialog[open] {
+  position: relative;
+  inset: auto;
+  display: block;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0 auto;
+  overflow: visible;
+  border-radius: 20px;
+}
+.campaign-page-mode #campaign-dialog::backdrop {
+  display: none;
+}
+.campaign-page-mode #campaign-dialog .dialog-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  margin: calc(-1 * clamp(1rem, 2.5vw, 1.6rem)) calc(-1 * clamp(1rem, 2.5vw, 1.6rem)) 1rem;
+  padding: 1rem clamp(1rem, 2.5vw, 1.6rem);
+  border-radius: 20px 20px 0 0;
+}
+.campaign-page-mode #campaign-dialog #close-campaign {
+  display: none;
+}
+.campaign-page-mode #campaign-details-content {
+  padding-bottom: .5rem;
+}
+.campaign-page-mode #signin:not([hidden]) {
+  margin: 1rem 0;
+}
+.campaign-details-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+@media (max-width: 680px) {
+  .campaign-page-mode main { width: min(100% - 20px, 1040px); }
+  .campaign-page-mode #campaign-dialog[open] { padding: 1rem; }
+  .campaign-page-mode #campaign-dialog .dialog-head {
+    margin: -1rem -1rem .9rem;
+    padding: .85rem 1rem;
+  }
+}
+
+
+/* Concise campaign information and unmistakable transfer instructions. */
+#campaign-details-content .detail-section { min-width: 0; }
+#campaign-details-content .detail-bullet-list {
+  display: grid;
+  gap: .48rem;
+  margin: .55rem 0 .2rem;
+  padding-left: 1.25rem;
+  color: #d0d0dc;
+  line-height: 1.55;
+}
+#campaign-details-content .detail-bullet-list li {
+  padding-left: .15rem;
+  overflow-wrap: anywhere;
+}
+#campaign-details-content .detail-section:has(.campaign-entry-token) {
+  grid-column: 1 / -1;
+  border-color: #36b78370;
+  background: linear-gradient(120deg, #16a34a14, #ffffff04);
+}
+.campaign-entry-token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin: .85rem 0;
+}
+.campaign-entry-token {
+  display: inline-block;
+  max-width: 100%;
+  padding: .85rem 1rem;
+  border: 1px solid #36b78370;
+  border-radius: 10px;
+  background: #071b15;
+  color: #9cf0bd;
+  font: 750 1.05rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.campaign-entry-token-selectable { outline: 2px solid #9cf0bd; }
+#campaign-details-content .detail-section:has(.campaign-entry-token) > p {
+  color: #c6d8ce;
+}
+@media (max-width: 560px) {
+  .campaign-entry-token-row { align-items: stretch; flex-direction: column; }
+  .campaign-entry-token-row button { align-self: flex-start; }
+}
+
+
+/* Reuse the existing Torn sign-in/register forms in a focused modal. */
+.signin-dialog {
+  width: min(92vw, 520px);
+  max-width: 520px;
+  max-height: min(88vh, 760px);
+  padding: 1.25rem;
+  border: 1px solid #a994ff55;
+  border-radius: 18px;
+  color: inherit;
+  background:
+    radial-gradient(ellipse at 100% 0%, #51427a28, transparent 55%),
+    #14151d;
+  box-shadow: 0 28px 90px #000b;
+}
+.signin-dialog::backdrop {
+  background: #05060bd9;
+  backdrop-filter: blur(7px);
+}
+.signin-dialog .dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.signin-dialog .dialog-head h2 { margin: 0; }
+.signin-dialog .signin {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.signin-dialog .signin > .light-edge { display: none; }
+.signin-dialog .signin > div p { margin: 0 0 1rem; color: #b8b8c7; }
+.signin-dialog form { display: grid; gap: .9rem; }
+.signin-dialog form[hidden] { display: none !important; }
+@media (max-width: 560px) {
+  .signin-dialog { padding: 1rem; }
+}
+
+
+.entry-token-dialog {
+  width: min(92vw, 520px);
+  max-width: 520px;
+  padding: 0;
+  border: 1px solid #36b78380;
+  border-radius: 18px;
+  color: inherit;
+  background: #141820;
+  box-shadow: 0 28px 90px #000c;
+}
+.entry-token-dialog::backdrop {
+  background: #05060bdc;
+  backdrop-filter: blur(7px);
+}
+.entry-token-dialog-panel { display: grid; gap: 1rem; padding: 1.5rem; }
+.entry-token-dialog-panel h2 { margin: 0; color: #a5f3c7; }
+.entry-token-dialog-panel p { margin: 0; color: #c5cbd3; line-height: 1.55; }
+.entry-token-dialog-panel .campaign-entry-token { width: fit-content; max-width: 100%; }
+
+
+/* Campaign status, progress, activity and notification surfaces. */
+.campaign-state-badge {
+  display: inline-flex;
+  width: fit-content;
+  margin: .65rem 0;
+  padding: .35rem .7rem;
+  border: 1px solid #8b8da455;
+  border-radius: 999px;
+  color: #e3e5ef;
+  background: #ffffff0a;
+  font-size: .78rem;
+  font-weight: 750;
+}
+.state-open, .state-minimum-reached { border-color: #36b78388; color: #9cf0bd; background: #16a34a18; }
+.state-paused-by-host, .state-closing { border-color: #e4b45d88; color: #f5d08b; }
+.state-cancelled { border-color: #e16b6b88; color: #ffaaaa; }
+.campaign-progress { display: grid; gap: .5rem; margin: .8rem 0; }
+.campaign-progress-meta { display: flex; justify-content: space-between; gap: .8rem; color: #c9cbd7; font-size: .88rem; }
+.campaign-progress-track { height: 9px; overflow: hidden; border-radius: 999px; background: #ffffff18; }
+.campaign-progress-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #16a36b, #8ee7ad); transition: width .25s ease; }
+.draw-card-actions { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-top: 1rem; }
+.campaign-host-summary { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; color: #b9bdca; }
+.campaign-host-summary a { color: #b8a8ff; }
+.campaign-activity-timeline { display: grid; gap: .8rem; margin: .5rem 0; padding-left: 1.25rem; }
+.campaign-activity-timeline li { padding-left: .25rem; }
+.campaign-activity-timeline time, .notification-item time { display: block; color: #9296a6; font-size: .78rem; margin-top: .3rem; }
+.notification-item { display: grid; gap: .4rem; padding: .9rem; margin: .65rem 0; border: 1px solid #ffffff18; border-radius: 12px; background: #ffffff05; }
+.notification-item.is-unread { border-color: #8d79df88; background: #8d79df12; }
+.notification-item p { margin: 0; color: #c8cad5; }
+#notifications-dialog { width: min(92vw, 620px); max-height: 85vh; overflow: auto; }

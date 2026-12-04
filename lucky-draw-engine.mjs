@@ -1,8 +1,9 @@
-import { randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 
-export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null, alreadyEntered = false, enrolled = true, level = null, factionId = null }) {
+export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null, alreadyEntered = false, enrolled = true, level = null, factionId = null, pausedAtReceipt = false }) {
   const refund = reason => ({ state: 'refund', reason, tickets: 0, quantity: 0 });
   const awaiting = reason => ({ state: 'pending', reason, tickets: 0, quantity: 0 });
+  if (pausedAtReceipt) return refund('Transfer arrived while the campaign was paused.');
   if (campaign.cancelled_at != null || campaign.drawn_at != null) return refund('Campaign is already final.');
   if (Number(receipt.sender) === Number(campaign.creator_id)) return refund('Hosts cannot enter their own campaign.');
   if (campaign.closes_at != null && Number(receipt.timestamp) * 1000 >= Number(campaign.closes_at)) {
@@ -35,11 +36,17 @@ export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null
   return { state: 'counted', reason: 'Verified received transfer.', tickets: 1, quantity: amount, level, factionId };
 }
 
-export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity, entryItem = 'Cash') {
+export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity, entryItem = 'Cash', seed = null) {
   const remaining = [...players];
   const winners = [];
+  let drawIndex = 0;
+  const nextIndex = length => {
+    if (!seed) return randomInt(length);
+    const digest = createHash('sha256').update(String(seed) + ':' + drawIndex++).digest();
+    return Number(digest.readBigUInt64BE(0) % BigInt(length));
+  };
   for (let i = 0; i < prizes.length && remaining.length; i++) {
-    const index = randomInt(remaining.length);
+    const index = nextIndex(remaining.length);
     const [player] = remaining.splice(index, 1);
     const prize = prizes[i];
     winners.push({
@@ -81,6 +88,7 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
     if (campaign.entry_mode !== 'transfer') return { state: 'not_transfer' };
     if (campaign.cancelled_at !== null) return { state: 'cancelled' };
     if (campaign.drawn_at !== null) return { state: 'already_drawn' };
+    if (campaign.paused_at != null) return { state: 'paused' };
     if (campaign.closes_at === null) return { state: 'awaiting_minimum' };
     if (now < Number(campaign.closes_at)) return { state: 'entry_open' };
 
@@ -131,7 +139,9 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
         GROUP BY player_id ORDER BY player_id`,
       [campaignId],
     );
-    const winners = choosePrizeWinners(players, prizes, campaign.prize_mode, Number(stats.pool), campaign.entry_item);
+    const winnerSeed = randomBytes(32).toString('hex');
+    const winnerCommitment = createHash('sha256').update(winnerSeed).digest('hex');
+    const winners = choosePrizeWinners(players, prizes, campaign.prize_mode, Number(stats.pool), campaign.entry_item, winnerSeed);
     for (const winner of winners) {
       await tx.query(`
         INSERT INTO torn_lucky_draw.winners (
@@ -147,9 +157,10 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
     const revealAt = Number(campaign.closes_at) + Number(campaign.reveal_delay_hours) * 3600000;
     await tx.query(`
       UPDATE torn_lucky_draw.campaigns
-         SET drawn_at = $2, reveal_at = $3, winner_id = $4, winner_name = $5, pool_quantity = $6
+         SET drawn_at = $2, reveal_at = $3, winner_id = $4, winner_name = $5, pool_quantity = $6,
+             winner_seed = $7, winner_seed_commitment = $8
        WHERE id = $1
-    `, [campaignId, now, revealAt, first.player_id, first.player_name, stats.pool]);
+    `, [campaignId, now, revealAt, first.player_id, first.player_name, stats.pool, winnerSeed, winnerCommitment]);
     return { state: 'drawn', winners: winners.length, revealAt };
   });
 }

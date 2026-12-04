@@ -82,6 +82,10 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
   let counted = 0;
   let refunds = 0;
   let waiting = 0;
+  const { rows: pauseWindows } = await db.query(
+    'SELECT paused_at, resumed_at FROM torn_lucky_draw.campaign_pauses WHERE campaign_id = $1',
+    [campaign.id],
+  );
   for (const receipt of rows) {
     const { rows: [existing] } = await db.query(
       'SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status <> $3 LIMIT 1',
@@ -105,6 +109,9 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
       enrolled: Boolean(enrollment),
       level: eligibility.level ?? null,
       factionId: eligibility.factionId ?? null,
+      pausedAtReceipt: pauseWindows.some(window =>
+        Number(receipt.received_at) >= Number(window.paused_at) &&
+        (window.resumed_at == null || Number(receipt.received_at) < Number(window.resumed_at))),
     });
     const needsEligibility = decision.state === 'pending' && eligibility.waiting;
     const state = needsEligibility ? 'awaiting_eligibility' : decision.state;
@@ -141,6 +148,16 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
             'UPDATE torn_lucky_draw.campaigns SET pool_quantity = pool_quantity + $2 WHERE id = $1',
             [campaign.id, decision.quantity],
           );
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [campaign.id, receipt.sender_player_id, 'entry_verified', 'public',
+              JSON.stringify({ playerName: account?.player_name ?? ('Player ' + receipt.sender_player_id), quantity: decision.quantity, item: campaign.entry_item }), now],
+          );
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+            [randomUUID(), receipt.sender_player_id, campaign.id, 'entry_verified', 'Entry verified',
+              'Your ' + decision.quantity + ' ' + campaign.entry_item + ' transfer has been verified.', now],
+          );
         } else {
           await tx.query(
             "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $3 WHERE campaign_id = $1 AND log_id = $2",
@@ -160,6 +177,11 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
           INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
         `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason]);
+        await tx.query(
+          'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+          [randomUUID(), receipt.sender_player_id, campaign.id, 'entry_refund_' + receipt.log_id, 'Transfer needs a refund',
+            reason, now],
+        );
       } else {
         await tx.query(
           "UPDATE torn_lucky_draw.receipts SET state = 'awaiting_eligibility', reason = $3 WHERE campaign_id = $1 AND log_id = $2",

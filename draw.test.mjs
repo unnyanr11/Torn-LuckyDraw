@@ -29,6 +29,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/004_draw_reports.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/005_full_campaign_schema.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/006_transfer_sync.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/008_campaign_experience.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -109,8 +110,12 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(enrollmentResponse.status, 200);
   const publicDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id);
   const publicDetails = await publicDetailsResponse.json();
-  assert.equal(publicDetails.entryToken, transferCampaign.entryToken);
+  assert.equal(publicDetails.entryToken, null);
   assert.equal(publicDetails.campaign.entry_token, undefined);
+  const participantDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
+  const participantDetails = await participantDetailsResponse.json();
+  assert.equal(participantDetails.entryToken, transferCampaign.entryToken);
+  assert.equal(participantDetails.enrolled, false);
   const synced = await post('/api/draws/' + transferCampaign.id + '/sync', {}, host);
   assert.equal(synced.status, 200);
   const syncResult = await synced.json();

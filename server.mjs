@@ -10,6 +10,7 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const expiry = 12 * 60 * 60 * 1000;
 const loadAssets = () => new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/campaign', ['index.html', 'text/html; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
   ['/motion.mjs', ['motion.mjs', 'text/javascript; charset=utf-8']],
   ['/draw-invitation.mjs', ['draw-invitation.mjs', 'text/javascript; charset=utf-8']],
@@ -160,17 +161,26 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             SELECT c.id, c.title, c.description, c.closes_at, c.drawn_at,
               CASE WHEN c.entry_mode = 'transfer' AND c.reveal_at > $3 THEN NULL ELSE c.winner_id END AS winner_id,
               CASE WHEN c.entry_mode = 'transfer' AND c.reveal_at > $3 THEN NULL ELSE c.winner_name END AS winner_name,
-              c.entry_mode, c.audience, c.faction_id, c.entry_item, c.quantity_per_ticket,
-              c.max_tickets_per_player, c.prize_mode, c.prizes, c.deposit_mode,
-              c.maximum_deposit, c.minimum_entries, c.days_after_threshold,
+              c.entry_mode, c.audience, c.faction_id, c.entry_item, c.entry_item_id,
+              c.quantity_per_ticket, c.max_tickets_per_player, c.prize_mode, c.prizes,
+              c.deposit_mode, c.maximum_deposit, c.minimum_entries, c.days_after_threshold,
               c.threshold_reached_at, c.closing_policy, c.reveal_at, c.reveal_delay_hours,
-              c.cancelled_at, c.pool_quantity,
+              c.cancelled_at, c.cancellation_reason, c.pool_quantity, c.fair_entry_rules,
+              c.creator_id, c.paused_at,
+              coalesce(host.player_name, 'Torn player') AS creator_name,
+              EXISTS(SELECT 1 FROM torn_lucky_draw.favorites f WHERE f.campaign_id = c.id AND f.player_id = $1) AS is_favorite,
               coalesce(c.creator_id = $1, false) AS is_creator,
               (SELECT count(*) FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id) AS entry_count,
               (SELECT count(*) FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id AND s.status = 'approved') AS verified_entries,
               (SELECT count(*) FROM torn_lucky_draw.receipts r WHERE r.campaign_id = c.id AND r.state = 'awaiting_eligibility') AS pending_entries,
               EXISTS(SELECT 1 FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id AND e.player_id = $1) AS entered
             FROM torn_lucky_draw.campaigns c
+            LEFT JOIN LATERAL (
+              SELECT a.player_name
+              FROM torn_lucky_draw.accounts a
+              WHERE a.player_id = c.creator_id
+              LIMIT 1
+            ) host ON true
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
           ) draw
         `, [viewer?.id ?? 0, url.searchParams.get('draw'), now]);
@@ -188,16 +198,30 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           SELECT
             (SELECT count(*) FROM torn_lucky_draw.entries WHERE campaign_id = $1)::integer AS entry_count,
             (SELECT count(*) FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved')::integer AS verified_entries,
-            (SELECT count(*) FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state = 'awaiting_eligibility')::integer AS pending_entries
+            (SELECT count(*) FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state = 'awaiting_eligibility')::integer AS pending_entries,
+            (SELECT count(*) FROM torn_lucky_draw.enrollments WHERE campaign_id = $1)::integer AS participant_count,
+            (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.drawn_at IS NOT NULL)::integer AS host_completed_campaigns,
+            (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.cancelled_at IS NOT NULL)::integer AS host_cancelled_campaigns
+          FROM torn_lucky_draw.campaigns c WHERE c.id = $1
         `, [campaign.id]);
         campaign.entry_count = stats.entry_count;
         campaign.verified_entries = stats.verified_entries;
         campaign.pending_entries = stats.pending_entries;
+        campaign.participant_count = stats.participant_count;
+        campaign.host_completed_campaigns = stats.host_completed_campaigns;
+        campaign.host_cancelled_campaigns = stats.host_cancelled_campaigns;
+        const { rows: [hostAccount] } = await db.query(
+          'SELECT player_name FROM torn_lucky_draw.accounts WHERE player_id = $1',
+          [campaign.creator_id],
+        );
+        campaign.creator_name = hostAccount?.player_name ?? 'Torn player';
         const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
         const isAdmin = Boolean(viewer && adminIds.has(String(viewer.id)));
-        const enrollment = viewer && campaign.entry_mode === 'transfer'
+        // Participation is detected from actual matching transfer activity, not a manual
+        // enrollment click. A matching receipt is recorded when the host syncs Torn logs.
+        const participation = viewer && campaign.entry_mode === 'transfer'
           ? (await db.query(
-            'SELECT 1 FROM torn_lucky_draw.enrollments WHERE campaign_id = $1 AND player_id = $2',
+            'SELECT 1 FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 UNION ALL SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 LIMIT 1',
             [campaign.id, viewer.id],
           )).rows[0] ?? null
           : null;
@@ -205,9 +229,20 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const publicCampaign = { ...campaign };
         delete publicCampaign.entry_token;
         if (!revealed) {
+          delete publicCampaign.winner_seed;
           publicCampaign.winner_id = null;
           publicCampaign.winner_name = null;
         }
+        const isFavorite = Boolean(viewer && (await db.query(
+          'SELECT 1 FROM torn_lucky_draw.favorites WHERE campaign_id = $1 AND player_id = $2',
+          [campaign.id, viewer.id],
+        )).rows[0]);
+        const activity = await db.query(
+          isHost
+            ? 'SELECT event_type, visibility, payload, created_at FROM torn_lucky_draw.campaign_events WHERE campaign_id = $1 AND visibility IN (\'public\', \'host\') ORDER BY created_at DESC, id DESC LIMIT 100'
+            : 'SELECT event_type, visibility, payload, created_at FROM torn_lucky_draw.campaign_events WHERE campaign_id = $1 AND visibility = \'public\' ORDER BY created_at DESC, id DESC LIMIT 50',
+          [campaign.id],
+        );
         const submissions = viewer
           ? await db.query(
             isHost || isAdmin
@@ -241,11 +276,21 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
           : null;
         return send(200, {
-          campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(enrollment),
-          entryToken: campaign.entry_token,
+          campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(participation),
+          entryToken: viewer || isHost ? campaign.entry_token : null,
+          isFavorite, activity: activity.rows,
           submissions: submissions.rows, receipts: receipts.rows,
           refunds: refunds.rows, winners: winners.rows, sync,
         });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/notifications') {
+        if (!viewer) throw new RequestError(401, 'Sign in to view notifications.');
+        const { rows } = await db.query(
+          'SELECT id, campaign_id, event_type, title, message, created_at, read_at FROM torn_lucky_draw.notifications WHERE player_id = $1 ORDER BY created_at DESC LIMIT 100',
+          [viewer.id],
+        );
+        return send(200, { notifications: rows, unread: rows.filter(row => row.read_at == null).length });
       }
 
       if (req.method !== 'POST') throw new RequestError(404, 'Page not found.');
@@ -314,6 +359,67 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       }
 
       if (!viewer) throw new RequestError(401, 'Sign in with your Torn API key first.');
+
+      const favoriteMatch = /^\/api\/draws\/([a-f0-9-]{36})\/favorite$/.exec(pathname);
+      if (favoriteMatch) {
+        const favorite = body.favorite === true;
+        const { rows: [campaign] } = await db.query('SELECT id FROM torn_lucky_draw.campaigns WHERE id = $1', [favoriteMatch[1]]);
+        if (!campaign) throw new RequestError(404, 'Campaign not found.');
+        if (favorite) {
+          await db.query(
+            'INSERT INTO torn_lucky_draw.favorites (campaign_id, player_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+            [favoriteMatch[1], viewer.id, now],
+          );
+        } else {
+          await db.query('DELETE FROM torn_lucky_draw.favorites WHERE campaign_id = $1 AND player_id = $2', [favoriteMatch[1], viewer.id]);
+        }
+        return send(200, { favorite });
+      }
+
+      const pauseMatch = /^\/api\/draws\/([a-f0-9-]{36})\/(pause|resume)$/.exec(pathname);
+      if (pauseMatch) {
+        const campaignId = pauseMatch[1];
+        const action = pauseMatch[2];
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT creator_id, entry_mode, drawn_at, cancelled_at, paused_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [campaignId],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can change campaign status.');
+          if (campaign.entry_mode !== 'transfer') throw new RequestError(400, 'Only transfer campaigns can be paused.');
+          if (campaign.drawn_at != null || campaign.cancelled_at != null) throw new RequestError(409, 'Final campaigns cannot be paused or resumed.');
+          if (action === 'pause') {
+            if (campaign.paused_at != null) throw new RequestError(409, 'Campaign is already paused.');
+            await tx.query('UPDATE torn_lucky_draw.campaigns SET paused_at = $2 WHERE id = $1', [campaignId, now]);
+            await tx.query('INSERT INTO torn_lucky_draw.campaign_pauses (campaign_id, paused_at) VALUES ($1, $2)', [campaignId, now]);
+          } else {
+            if (campaign.paused_at == null) throw new RequestError(409, 'Campaign is not paused.');
+            await tx.query('UPDATE torn_lucky_draw.campaigns SET paused_at = NULL WHERE id = $1', [campaignId]);
+            await tx.query(
+              'UPDATE torn_lucky_draw.campaign_pauses SET resumed_at = $3 WHERE campaign_id = $1 AND paused_at = $2 AND resumed_at IS NULL',
+              [campaignId, campaign.paused_at, now],
+            );
+          }
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [campaignId, viewer.id, action === 'pause' ? 'campaign_paused' : 'campaign_resumed', 'public', JSON.stringify({ hostName: viewer.name }), now],
+          );
+        });
+        return send(200, { paused: action === 'pause' });
+      }
+
+      const notificationReadMatch = /^\/api\/notifications\/([a-f0-9-]{36})\/read$/.exec(pathname);
+      if (notificationReadMatch) {
+        await db.query('UPDATE torn_lucky_draw.notifications SET read_at = $3 WHERE id = $1 AND player_id = $2 AND read_at IS NULL',
+          [notificationReadMatch[1], viewer.id, now]);
+        return send(200, { read: true });
+      }
+      if (pathname === '/api/notifications/read-all') {
+        await db.query('UPDATE torn_lucky_draw.notifications SET read_at = $2 WHERE player_id = $1 AND read_at IS NULL', [viewer.id, now]);
+        return send(200, { read: true });
+      }
+
       if (pathname === '/api/draws') {
         const title = typeof body.title === 'string' ? body.title.trim() : '';
         const description = typeof body.description === 'string' ? body.description.trim() : '';
@@ -331,6 +437,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           await db.query(
             'INSERT INTO torn_lucky_draw.campaigns (id, title, description, closes_at, creator_id) VALUES ($1, $2, $3, $4, $5)',
             [id, title, description, closesAt, viewer.id],
+          );
+          await db.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [id, viewer.id, 'campaign_created', 'public', JSON.stringify({ title }), now],
           );
           return send(201, { id });
         }
@@ -434,6 +544,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             'INSERT INTO torn_lucky_draw.sync_state (campaign_id, owner_player_id, parameters) VALUES ($1, $2, $3)',
             [id, viewer.id, syncParameters],
           );
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [id, viewer.id, 'campaign_created', 'public', JSON.stringify({ title }), now],
+          );
         });
         return send(201, { id, entryToken });
       }
@@ -448,6 +562,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         if (!campaign) throw new RequestError(404, 'Campaign not found.');
         if (campaign.entry_mode !== 'transfer') throw new RequestError(400, 'Only transfer campaigns use enrollment.');
         if (String(campaign.creator_id) === String(viewer.id)) throw new RequestError(403, 'Hosts cannot enroll in their own campaigns.');
+        if (campaign.paused_at != null) throw new RequestError(409, 'This campaign is temporarily paused by its host.');
         if (campaign.cancelled_at !== null || campaign.drawn_at !== null || (campaign.closes_at !== null && Number(campaign.closes_at) <= now)) {
           throw new RequestError(409, 'Enrollment is closed.');
         }
@@ -464,12 +579,20 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             verified_level = EXCLUDED.verified_level,
             verified_faction_id = EXCLUDED.verified_faction_id
         `, [campaign.id, viewer.id, viewer.name, now, eligibility.level, eligibility.factionId]);
-        return send(200, { enrolled: true });
+        await db.query(
+          'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+          [campaign.id, viewer.id, 'player_enrolled', 'participant', JSON.stringify({ playerName: viewer.name }), now],
+        );
+        return send(200, { enrolled: true, entryToken: campaign.entry_token });
       }
 
       const syncMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/sync$/.exec(pathname);
       if (syncMatch) {
         stage = 'transfer_sync';
+        const { rows: [syncCampaign] } = await db.query('SELECT creator_id, paused_at FROM torn_lucky_draw.campaigns WHERE id = $1', [syncMatch[1]]);
+        if (!syncCampaign) throw new RequestError(404, 'Campaign not found.');
+        if (String(syncCampaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can synchronize this campaign.');
+        if (syncCampaign.paused_at != null) throw new RequestError(409, 'Resume the campaign before synchronizing transfers.');
         const result = await syncCampaignPage({
           database: db, campaignId: syncMatch[1], ownerId: viewer.id,
           credentialSecret, torn, now,

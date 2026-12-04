@@ -2,11 +2,14 @@ import { enter, installMotion, moveIndicator, openDialog } from './motion.mjs';
 import { drawInvitation, drawInvitationLink } from './draw-invitation.mjs';
 
 const $ = id => document.getElementById(id);
-const invitation = drawInvitation(location.href);
+const campaignPageId = location.pathname === '/campaign' ? new URL(location.href).searchParams.get('id') : null;
+const invitation = campaignPageId || drawInvitation(location.href);
+const isCampaignPage = Boolean(campaignPageId);
 const status = message => { $('status').textContent = message; };
 let revision = 0;
 let currentViewer;
 let currentCampaigns;
+let campaignPageOpened = false;
 const viewStateKey = 'lucky-draw-view:' + location.pathname + location.search;
 let savedViewState = {};
 try { savedViewState = JSON.parse(sessionStorage.getItem(viewStateKey) || '{}'); } catch {}
@@ -24,15 +27,60 @@ window.addEventListener('scroll', saveViewState, { passive: true });
 const dialog = $('host');
 const reportDialog = $('report-dialog');
 const campaignDialog = $('campaign-dialog');
+const notificationsDialog = $('notifications-dialog');
+const notificationList = $('notifications-list');
+
+$('open-notifications').addEventListener('click', () => { void loadNotifications(true); });
+$('close-notifications').addEventListener('click', () => notificationsDialog.close());
+$('mark-all-read').addEventListener('click', () => act($('mark-all-read'), async () => {
+  await request('/api/notifications/read-all', {});
+  await loadNotifications(true);
+}));
+async function loadNotifications(open = false) {
+  if (!currentViewer) return;
+  const data = await request('/api/notifications');
+  $('notification-count').textContent = data.unread ? '(' + data.unread + ')' : '';
+  notificationList.replaceChildren();
+  if (!data.notifications.length) notificationList.append(element('p', 'You have no notifications yet.'));
+  for (const notification of data.notifications) {
+    const item = element('article', '');
+    item.className = 'notification-item' + (notification.read_at == null ? ' is-unread' : '');
+    item.append(element('strong', notification.title), element('p', notification.message),
+      element('time', displayDate(notification.created_at)));
+    if (notification.read_at == null) {
+      const mark = element('button', 'Mark as read');
+      mark.className = 'secondary';
+      mark.onclick = () => act(mark, async () => {
+        await request('/api/notifications/' + encodeURIComponent(notification.id) + '/read', {});
+        await loadNotifications(false);
+      });
+      item.append(mark);
+    }
+    if (notification.campaign_id) {
+      const view = element('a', 'View campaign');
+      view.href = '/campaign?id=' + encodeURIComponent(notification.campaign_id);
+      item.append(view);
+    }
+    notificationList.append(item);
+  }
+  if (open && !notificationsDialog.open) notificationsDialog.showModal();
+}
 let reportedDrawId;
 
 async function request(path, body) {
-  const response = await fetch(path, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  const response = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: body === undefined ? { 'Accept': 'application/json' } : {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
-    const message = data?.error ?? 'The Lucky Draw server could not answer this request.';
+    const message = data?.error ?? `Backend request failed (${response.status} ${response.statusText || 'error'}). The API did not return JSON.`;
     throw new Error(data?.reference ? message + ' Reference ' + data.reference : message);
   }
   return data;
@@ -51,102 +99,98 @@ async function act(button, task, report = status) {
   finally { button.disabled = false; }
 }
 
+function campaignAudienceLabel(draw) {
+  if (draw.audience === 'new_players') return 'New players only';
+  if (draw.audience === 'faction') return draw.faction_id ? `Faction members · Faction #${draw.faction_id}` : 'Faction members';
+  return 'All Torn players';
+}
+
+function prizeSummary(draw) {
+  const prizes = Array.isArray(draw.prizes) ? draw.prizes : [];
+  if (!prizes.length) return 'Prize details not provided';
+  if (draw.prize_mode === 'pool') {
+    return prizes.map((prize, index) => `Tier ${index + 1}: ${prize.percentage}% of the total entry pool`).join(' · ');
+  }
+  return prizes.map((prize, index) => `Tier ${index + 1}: ${prize.quantity} × ${prize.item}`).join(' · ');
+}
+
 function card(draw, viewer) {
   const node = element('article', '');
-  node.className = 'surface draw-card';
+  node.className = 'surface draw-card draw-card-compact';
   const edge = element('span', '');
   edge.className = 'light-edge';
   edge.setAttribute('aria-hidden', 'true');
   node.append(edge);
+
   node.append(element('h3', draw.title));
-  if (draw.description) node.append(element('p', draw.description));
-  if (draw.entry_mode === 'transfer') {
-    const verified = Number(draw.verified_entries ?? 0);
-    node.append(element('p', `${verified} / ${draw.minimum_entries} verified entries · ${draw.quantity_per_ticket} ${draw.entry_item} per entry`));
-    if (Number(draw.pending_entries ?? 0) > 0) node.append(element('p', `${draw.pending_entries} transfers awaiting eligibility`));
-    node.append(element('p', draw.closes_at
-      ? 'Entries close ' + new Date(draw.closes_at).toLocaleString()
-      : 'Waiting for the minimum verified entries.'));
-  } else {
-    node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
+  if (draw.description) {
+    const description = element('p', draw.description);
+    description.className = 'draw-card-description';
+    node.append(description);
   }
-  if (draw.cancelled_at !== null) {
-    const result = element('p', 'Campaign cancelled.');
-    result.className = 'result';
-    node.append(result);
-  } else if (draw.drawn_at !== null && draw.entry_mode === 'transfer' && draw.reveal_at && Number(draw.reveal_at) > Date.now()) {
-    const result = element('p', 'Winners sealed · Results reveal ' + new Date(draw.reveal_at).toLocaleString());
-    result.className = 'result';
-    node.append(result);
-  } else if (draw.drawn_at !== null) {
-    const result = element('p', draw.winner_id ? `Winner: ${draw.winner_name} [${draw.winner_id}]` : 'Closed with no entries.');
-    result.className = 'result';
-    node.append(result);
-  } else if (draw.entered) {
-    node.append(element('p', 'Your entry is confirmed.'));
-  } else if (draw.entry_mode !== 'transfer' && viewer && !draw.is_creator && draw.closes_at > Date.now()) {
-    const enter = element('button', 'Enter free');
-    enter.className = 'primary';
-    enter.onclick = () => act(enter, async () => {
-      await request('/api/draws/' + draw.id + '/enter', {});
-      status('Your entry is confirmed.');
-      await refresh();
+
+  const host = element('div', '');
+  host.className = 'draw-host';
+  host.append(element('span', 'Hosted by'));
+  const profile = element('a', `${draw.creator_name || 'Torn player'} [${draw.creator_id}]`);
+  profile.href = 'https://www.torn.com/profiles.php?XID=' + encodeURIComponent(draw.creator_id);
+  profile.target = '_blank';
+  profile.rel = 'noopener noreferrer';
+  profile.className = 'draw-host-profile';
+  host.append(profile);
+  node.append(host);
+
+  const state = draw.cancelled_at ? 'Cancelled'
+    : draw.drawn_at ? 'Finalized'
+      : draw.paused_at != null ? 'Paused'
+        : draw.closes_at && Number(draw.closes_at) <= Date.now() ? 'Closing'
+          : draw.entry_mode === 'transfer' && draw.threshold_reached_at ? 'Minimum reached' : 'Open';
+  const badge = element('span', state);
+  badge.className = 'campaign-state-badge state-' + state.toLowerCase().replaceAll(' ', '-');
+  node.append(badge);
+
+  if (draw.entry_mode === 'transfer') {
+    const total = Number(draw.verified_entries || 0);
+    const required = Math.max(1, Number(draw.minimum_entries || 1));
+    const percent = Math.min(100, total / required * 100);
+    const progress = element('div', '');
+    progress.className = 'campaign-progress';
+    const meta = element('div', '');
+    meta.className = 'campaign-progress-meta';
+    meta.append(element('strong', `${total} / ${required} verified entries`));
+    meta.append(element('span', `${Math.round(percent)}%`));
+    const track = element('div', '');
+    track.className = 'campaign-progress-track';
+    const fill = element('span', '');
+    fill.style.width = percent + '%';
+    track.append(fill);
+    progress.append(meta, track);
+    node.append(progress);
+  }
+
+  const actions = element('div', '');
+  actions.className = 'draw-card-actions';
+  if (viewer) {
+    const favorite = element('button', draw.is_favorite ? '★ Saved' : '☆ Save');
+    favorite.type = 'button';
+    favorite.className = 'secondary favorite-toggle';
+    favorite.setAttribute('aria-pressed', String(Boolean(draw.is_favorite)));
+    favorite.onclick = () => act(favorite, async () => {
+      const result = await request('/api/draws/' + encodeURIComponent(draw.id) + '/favorite', { favorite: !draw.is_favorite });
+      draw.is_favorite = result.favorite;
+      favorite.textContent = result.favorite ? '★ Saved' : '☆ Save';
+      favorite.setAttribute('aria-pressed', String(result.favorite));
     });
-    node.append(enter);
+    actions.append(favorite);
   }
   const details = element('button', 'Campaign details');
-  details.className = 'secondary';
-  details.onclick = () => showCampaignDetails(draw, details);
-  node.append(details);
-  const shareUrl = drawInvitationLink(location.href, draw.id);
-  const share = element('div', '');
-  share.className = 'share-link';
-  const link = element('a', shareUrl);
-  link.href = shareUrl;
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  const copy = element('button', 'Copy link');
-  copy.className = 'secondary share-copy';
-  copy.type = 'button';
-  copy.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      copy.textContent = 'Copied!';
-      status('Shareable draw link copied.');
-      setTimeout(() => { copy.textContent = 'Copy link'; }, 1800);
-    } catch {
-      const field = document.createElement('textarea');
-      field.value = shareUrl;
-      field.setAttribute('readonly', '');
-      field.style.position = 'fixed';
-      field.style.opacity = '0';
-      document.body.append(field);
-      field.select();
-      const copied = document.execCommand('copy');
-      field.remove();
-      if (copied) {
-        copy.textContent = 'Copied!';
-        status('Shareable draw link copied.');
-        setTimeout(() => { copy.textContent = 'Copy link'; }, 1800);
-      } else {
-        status('Copy failed. Select and copy the shareable link.');
-      }
-    }
-  };
-  share.append(link, copy);
-  node.append(share);
-  if (viewer && !draw.is_creator) {
-    const report = element('button', 'Report draw');
-    report.className = 'secondary';
-    report.onclick = () => {
-      reportedDrawId = draw.id;
-      $('report-title').textContent = draw.title;
-      $('report-status').textContent = '';
-      $('report-form').reset();
-      openDialog(reportDialog, report);
-    };
-    node.append(report);
-  }
+  details.type = 'button';
+  details.className = 'primary campaign-details-link';
+  details.addEventListener('click', () => {
+    window.location.assign('/campaign?id=' + encodeURIComponent(draw.id));
+  });
+  actions.append(details);
+  node.append(actions);
   return node;
 }
 
@@ -163,9 +207,26 @@ function detailItem(root, title, description = '') {
   const item = element('div', '');
   item.className = 'detail-item';
   item.append(element('strong', title));
-  if (description) item.append(element('p', description));
+  if (description) {
+    const points = String(description).split(' · ').map(value => value.trim()).filter(Boolean);
+    if (points.length > 1) {
+      const list = element('ul', '');
+      list.className = 'detail-bullet-list';
+      for (const point of points) list.append(element('li', point));
+      item.append(list);
+    } else {
+      item.append(element('p', description));
+    }
+  }
   root.append(item);
   return item;
+}
+
+function displayDate(value) {
+  if (value == null || value === '') return 'Not available';
+  const numeric = typeof value === 'number' || /^\\d+(?:\\.\\d+)?$/.test(String(value));
+  const date = new Date(numeric ? (Number(value) < 1e12 ? Number(value) * 1000 : Number(value)) : value);
+  return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString();
 }
 
 async function showCampaignDetails(draw, trigger) {
@@ -173,46 +234,184 @@ async function showCampaignDetails(draw, trigger) {
   root.replaceChildren(element('p', 'Loading campaign details…'));
   openDialog(campaignDialog, trigger);
   try {
-    const data = await request('/api/draws/' + draw.id);
+    const data = await request('/api/draws/' + encodeURIComponent(draw.id));
     const campaign = data.campaign;
     root.replaceChildren();
-    const overview = detailSection(root, 'Campaign status');
-    detailItem(overview, campaign.title, campaign.description || 'No description');
-    detailItem(overview,
-      campaign.entry_mode === 'transfer'
-        ? `${campaign.entry_item} · ${campaign.quantity_per_ticket} per entry · ${campaign.verified_entries ?? 0} / ${campaign.minimum_entries} verified`
-        : `${campaign.entry_count ?? 0} free entries`,
-      campaign.closes_at ? 'Closes ' + new Date(Number(campaign.closes_at)).toLocaleString() : 'Waiting for the minimum entry threshold');
-    if (campaign.reveal_at) detailItem(overview, 'Winner reveal', new Date(Number(campaign.reveal_at)).toLocaleString());
-    if (campaign.cancellation_reason) detailItem(overview, 'Cancellation reason', campaign.cancellation_reason);
-    if (data.entryToken) {
-      detailItem(overview, 'Transfer message token', data.entryToken + ' — include this exact token in every Torn transfer message');
+    root.classList.toggle('campaign-details-host', Boolean(data.isHost));
+    const overview = detailSection(root, 'Campaign overview');
+    const hostRow = element('div', '');
+    hostRow.className = 'campaign-host-summary';
+    hostRow.append(element('span', 'Hosted by'));
+    const hostProfile = element('a', `${campaign.creator_name || 'Torn player'} [${campaign.creator_id}]`);
+    hostProfile.href = 'https://www.torn.com/profiles.php?XID=' + encodeURIComponent(campaign.creator_id);
+    hostProfile.target = '_blank';
+    hostProfile.rel = 'noopener noreferrer';
+    hostRow.append(hostProfile);
+    overview.append(hostRow);
+    if (Number.isFinite(Number(campaign.host_completed_campaigns))) {
+      detailItem(overview, 'Host history', `${campaign.host_completed_campaigns} completed campaigns · ${campaign.host_cancelled_campaigns || 0} cancelled`);
     }
+    const statusText = campaign.cancelled_at ? 'Cancelled'
+      : campaign.drawn_at ? 'Finalized'
+        : campaign.paused_at != null ? 'Paused by host'
+          : campaign.closes_at && Number(campaign.closes_at) <= Date.now() ? 'Closing'
+            : campaign.entry_mode === 'transfer' && campaign.threshold_reached_at ? 'Minimum reached' : 'Open';
+    const stateBadge = element('span', statusText);
+    stateBadge.className = 'campaign-state-badge state-' + statusText.toLowerCase().replaceAll(' ', '-');
+    overview.append(stateBadge);
+    if (campaign.entry_mode === 'transfer') {
+      const total = Number(campaign.verified_entries || 0);
+      const required = Math.max(1, Number(campaign.minimum_entries || 1));
+      const progress = element('div', '');
+      progress.className = 'campaign-progress campaign-details-progress';
+      const meta = element('div', '');
+      meta.className = 'campaign-progress-meta';
+      meta.append(element('strong', `${total} / ${required} verified entries`));
+      meta.append(element('span', `${Math.min(100, Math.round(total / required * 100))}%`));
+      const track = element('div', '');
+      track.className = 'campaign-progress-track';
+      const fill = element('span', '');
+      fill.style.width = Math.min(100, total / required * 100) + '%';
+      track.append(fill);
+      progress.append(meta, track);
+      overview.append(progress);
+      detailItem(overview, 'Participants', String(campaign.participant_count ?? 0));
+    }
+    detailItem(overview, campaign.title, campaign.description || 'No description provided.');
+    if (campaign.entry_mode === 'transfer') {
+      detailItem(overview, 'Entry requirement',
+        `${campaign.quantity_per_ticket} ${campaign.entry_item} per entry${campaign.deposit_mode === 'range' && campaign.maximum_deposit ? ` (up to ${campaign.maximum_deposit})` : ''}`);
+      detailItem(overview, 'Verified entries',
+        `${campaign.verified_entries ?? 0} of ${campaign.minimum_entries} required`);
+      const prizes = detailSection(root, 'Rewards');
+      const prizeRows = Array.isArray(campaign.prizes) ? campaign.prizes : [];
+      if (prizeRows.length) {
+        const list = element('ul', '');
+        list.className = 'detail-bullet-list';
+        for (const [index, prize] of prizeRows.entries()) {
+          const label = campaign.prize_mode === 'pool'
+            ? `Tier ${index + 1}: ${prize.percentage}% of the entry pool`
+            : `Tier ${index + 1}: ${prize.quantity} × ${prize.item}`;
+          list.append(element('li', label));
+        }
+        prizes.append(list);
+      } else {
+        prizes.append(element('p', 'Prize details not provided.'));
+      }
+      detailItem(overview, 'Minimum entries', String(campaign.minimum_entries));
+      if (campaign.closes_at) detailItem(overview, 'Closes', displayDate(campaign.closes_at));
+      if (campaign.reveal_delay_hours) detailItem(overview, 'Winner reveal', `${campaign.reveal_delay_hours} hours after finalization`);
+      if (campaign.audience === 'faction' && campaign.faction_id) {
+        detailItem(overview, 'Required faction', `Faction #${campaign.faction_id}`);
+      }
+    } else {
+      detailItem(overview, 'Entries', String(campaign.entry_count ?? 0));
+      if (campaign.closes_at) detailItem(overview, 'Closes', displayDate(campaign.closes_at));
+    }
+    if (campaign.reveal_at) detailItem(overview, 'Reveal time', displayDate(campaign.reveal_at));
+    if (campaign.cancellation_reason) detailItem(overview, 'Cancellation', campaign.cancellation_reason);
+
+    if (data.entryToken) {
+      const tokenSection = detailSection(root, 'Torn transfer message code',
+        'You must include this exact code in the message when sending your entry item in Torn. Without it, the transfer cannot be matched to your entry.');
+      const code = element('code', data.entryToken);
+      code.className = 'campaign-entry-token';
+      const codeRow = element('div', '');
+      codeRow.className = 'campaign-entry-token-row';
+      codeRow.append(code);
+      const copyCode = element('button', 'Copy code');
+      copyCode.className = 'secondary';
+      copyCode.type = 'button';
+      copyCode.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(data.entryToken);
+          copyCode.textContent = 'Copied!';
+        } catch {
+          code.classList.add('campaign-entry-token-selectable');
+          status('Select and copy the transfer code shown above.');
+        }
+      };
+      codeRow.append(copyCode);
+      tokenSection.append(codeRow);
+      const instructions = element('ul', '');
+      instructions.className = 'detail-bullet-list';
+      instructions.append(element('li', `Send ${campaign.quantity_per_ticket} ${campaign.entry_item} to the campaign host.`));
+      instructions.append(element('li', 'Paste the code above into the Torn transfer message field.'));
+      instructions.append(element('li', 'Use the same Torn account that enrolled in this campaign.'));
+      tokenSection.append(instructions);
+    } else if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost && !data.enrolled) {
+      const tokenNotice = detailSection(root, 'Entry message code');
+      tokenNotice.append(element('p', 'Enroll in this campaign first. Your unique transfer message code will appear here immediately after enrollment.'));
+    }
+    if (data.activity?.length) {
+      const activitySection = detailSection(root, 'Campaign activity');
+      const timeline = element('ol', '');
+      timeline.className = 'campaign-activity-timeline';
+      const labels = {
+        campaign_created: 'Campaign created',
+        player_enrolled: 'A player enrolled',
+        entry_verified: 'Entry verified',
+        campaign_paused: 'Campaign paused by host',
+        campaign_resumed: 'Campaign resumed by host',
+      };
+      for (const event of data.activity) {
+        const item = element('li', '');
+        const payload = event.payload || {};
+        const detail = event.event_type === 'entry_verified'
+          ? `${payload.playerName || 'Player'} · ${payload.quantity || ''} ${payload.item || ''}`
+          : event.event_type === 'player_enrolled' ? (payload.playerName || 'Player enrolled') : '';
+        item.append(element('strong', labels[event.event_type] || event.event_type.replaceAll('_', ' ')));
+        if (detail) item.append(element('p', detail));
+        item.append(element('time', displayDate(event.created_at)));
+        timeline.append(item);
+      }
+      activitySection.append(timeline);
+    }
+
     if (data.isHost && data.sync) {
       detailItem(overview, 'Log sync', data.sync.checked_through
-        ? 'Checked through ' + new Date(Number(data.sync.checked_through) * 1000).toLocaleString()
+        ? 'Checked through ' + displayDate(data.sync.checked_through)
         : 'No received logs checked yet');
       if (data.sync.last_error) detailItem(overview, 'Latest sync warning', data.sync.last_error);
     }
-    if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost &&
-        campaign.drawn_at === null && campaign.cancelled_at === null &&
-        (campaign.closes_at == null || Number(campaign.closes_at) > Date.now())) {
+    if (campaign.entry_mode === 'transfer' && !data.isHost) {
       const enrollment = detailSection(root, 'Participation');
-      if (data.enrolled) {
-        detailItem(enrollment, 'You are enrolled', 'Send the required entry asset directly in Torn and include the campaign token above in the transfer message.');
+      if (!currentViewer) {
+        enrollment.append(element('p', 'Sign in with your Torn account to view the campaign transfer code and have your participation detected automatically.'));
+        const signIn = element('button', 'Sign in');
+        signIn.className = 'primary enrollment-action';
+        signIn.onclick = () => {
+          const dialog = $('signin-dialog');
+          $('signin').hidden = false;
+          showRegistration(false);
+          if (dialog && !dialog.open) dialog.showModal();
+          requestAnimationFrame(() => $('login')?.querySelector('input[name="key"]')?.focus({ preventScroll: true }));
+        };
+        enrollment.append(signIn);
       } else {
-        const enroll = element('button', 'Enroll in campaign');
-        enroll.className = 'primary';
-        enroll.onclick = () => act(enroll, async () => {
-          await request('/api/draws/' + draw.id + '/enroll', {});
-          await showCampaignDetails(draw, trigger);
-        });
-        enrollment.append(enroll);
+        const detected = Boolean(data.enrolled);
+        const statusBadge = element('span', detected ? 'ENTRY DETECTED' : 'AWAITING TRANSFER');
+        statusBadge.className = 'enrollment-status ' + (detected ? 'is-enrolled' : 'is-not-enrolled');
+        const statusRow = element('div', '');
+        statusRow.className = 'enrollment-status-row';
+        statusRow.append(statusBadge);
+        statusRow.append(element('p', detected
+          ? 'A matching Torn transfer has been detected for your account.'
+          : 'Your participation will be detected automatically after you send the required item with the campaign code and the host syncs transfers.'));
+        enrollment.append(statusRow);
       }
     }
     if (data.isHost && campaign.entry_mode === 'transfer' && campaign.drawn_at === null && campaign.cancelled_at === null) {
       const actions = detailSection(root, 'Host actions');
+      const pause = element('button', campaign.paused_at != null ? 'Resume campaign' : 'Pause campaign');
+      pause.className = 'secondary';
+      pause.onclick = () => act(pause, async () => {
+        await request('/api/draws/' + encodeURIComponent(draw.id) + (campaign.paused_at != null ? '/resume' : '/pause'), {});
+        await showCampaignDetails(draw, trigger);
+        await refresh();
+      });
       const sync = element('button', 'Sync received transfers');
+      sync.disabled = campaign.paused_at != null;
       sync.className = 'secondary';
       sync.onclick = () => act(sync, async () => {
         const result = await request('/api/draws/' + draw.id + '/sync', {});
@@ -231,7 +430,7 @@ async function showCampaignDetails(draw, trigger) {
           await refresh();
         });
       };
-      actions.append(sync, cancel);
+      actions.append(pause, sync, cancel);
     }
     if (data.submissions?.length) {
       const submissions = detailSection(root, data.isHost ? 'Verified entries' : 'Your entries');
@@ -303,6 +502,13 @@ async function showCampaignDetails(draw, trigger) {
     }
     if (data.winners?.length) {
       const winners = detailSection(root, 'Winners and prizes');
+      if (campaign.winner_seed_commitment) {
+        detailItem(winners, 'Draw fairness commitment', campaign.winner_seed_commitment);
+        if (campaign.winner_seed) {
+          detailItem(winners, 'Revealed draw seed', campaign.winner_seed);
+          detailItem(winners, 'Verification', 'Hash the revealed seed with SHA-256 and compare it with the commitment above. The seed was committed before winner selection.');
+        }
+      }
       for (const winner of data.winners) {
         const item = detailItem(winners,
           `#${winner.prize_rank} · ${winner.player_name} [${winner.player_id}] · ${winner.quantity} ${winner.prize_item}`,
@@ -375,13 +581,29 @@ async function refresh() {
   const requested = ++revision;
   const { viewer, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');
   if (requested !== revision) return;
+  const previousViewerId = currentViewer?.id == null ? null : String(currentViewer.id);
+  const nextViewerId = viewer?.id == null ? null : String(viewer.id);
+  if (previousViewerId !== nextViewerId) campaignPageOpened = false;
   $('signin').hidden = Boolean(viewer);
   $('account').hidden = !viewer;
   $('open-create').hidden = !viewer;
+  $('open-notifications').hidden = !viewer;
   $('player').textContent = viewer ? viewer.name + ' [' + viewer.id + ']' : '';
   currentViewer = viewer;
+  if (viewer) loadNotifications(false).catch(() => {});
+  if (viewer && $('signin-dialog')?.open) $('signin-dialog').close();
   currentCampaigns = campaigns;
   renderDraws();
+  if (isCampaignPage) {
+    document.body.classList.add('campaign-page-mode');
+    const selected = campaigns.find(campaign => campaign.id === campaignPageId);
+    if (!selected) {
+      $('draws').replaceChildren(element('p', 'This campaign could not be found.'));
+    } else if (!campaignPageOpened) {
+      campaignPageOpened = true;
+      await showCampaignDetails(selected, $('draws'));
+    }
+  }
   if (restoreScrollAfterFirstRender) {
     restoreScrollAfterFirstRender = false;
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -449,6 +671,10 @@ function showRegistration(registering) {
 }
 $('show-register').onclick = () => showRegistration(true);
 $('show-login').onclick = () => showRegistration(false);
+$('close-signin').onclick = () => $('signin-dialog').close();
+$('signin-dialog').addEventListener('click', event => {
+  if (event.target === $('signin-dialog')) $('signin-dialog').close();
+});
 $('register').onsubmit = event => {
   event.preventDefault();
   const form = event.currentTarget;
