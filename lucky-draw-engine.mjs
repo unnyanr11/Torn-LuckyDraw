@@ -19,7 +19,7 @@ export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null
   if (!Number.isSafeInteger(amount) || amount <= 0) return refund('Transfer does not contain the required entry asset.');
   const minimum = Number(campaign.quantity_per_ticket);
   const maximum = Number(campaign.maximum_deposit ?? minimum);
-  if (campaign.deposit_mode === 'fixed' ? amount !== minimum : amount < minimum || amount > maximum) {
+  if (campaign.deposit_mode === 'fixed' ? amount !== minimum : amount < minimum || amount > maximum || amount % minimum !== 0) {
     return refund('Transfer amount does not match the campaign deposit rule.');
   }
   if (alreadyEntered) return refund('This player already has an entry; duplicate transfers must be returned.');
@@ -54,6 +54,19 @@ export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity, ent
     });
   }
   return winners;
+}
+
+async function queueCampaignRefunds(tx, campaignId, reason) {
+  const { rows } = await tx.query(
+    "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $2 WHERE campaign_id = $1 AND state = 'counted' RETURNING *",
+    [campaignId, reason],
+  );
+  for (const receipt of rows) {
+    await tx.query(`
+      INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
+      VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
+    `, [campaignId, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason]);
+  }
 }
 
 /** Finalize once the host log scan has covered the closing boundary. Winners are immutable and remain sealed until reveal_at. */
@@ -92,17 +105,21 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
       [campaignId],
     );
     if (Number(stats.entries) < Number(campaign.minimum_entries)) {
+      const reason = 'The campaign closed without reaching its minimum verified-entry threshold.';
+      await queueCampaignRefunds(tx, campaignId, reason);
       await tx.query(
         'UPDATE torn_lucky_draw.campaigns SET cancelled_at = $2, cancellation_reason = $3 WHERE id = $1',
-        [campaignId, now, 'The campaign closed without reaching its minimum verified-entry threshold.'],
+        [campaignId, now, reason],
       );
       return { state: 'insufficient_entries' };
     }
     const prizes = Array.isArray(campaign.prizes) ? campaign.prizes : JSON.parse(campaign.prizes ?? '[]');
     if (Number(stats.players) < prizes.length) {
+      const reason = 'There were not enough distinct eligible players for every prize tier.';
+      await queueCampaignRefunds(tx, campaignId, reason);
       await tx.query(
         'UPDATE torn_lucky_draw.campaigns SET cancelled_at = $2, cancellation_reason = $3 WHERE id = $1',
-        [campaignId, now, 'There were not enough distinct eligible players for every prize tier.'],
+        [campaignId, now, reason],
       );
       return { state: 'insufficient_players' };
     }
