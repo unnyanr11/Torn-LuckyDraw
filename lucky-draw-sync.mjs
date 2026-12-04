@@ -143,7 +143,7 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
           await tx.query(`
             INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-          `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, receipt.assets, 'Duplicate entry transfer']);
+          `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Duplicate entry transfer']);
         }
       } else if (state === 'refund') {
         await tx.query(
@@ -153,7 +153,7 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
         await tx.query(`
           INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-        `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, receipt.assets, reason]);
+        `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason]);
       } else {
         await tx.query(
           "UPDATE torn_lucky_draw.receipts SET state = 'awaiting_eligibility', reason = $3 WHERE campaign_id = $1 AND log_id = $2",
@@ -219,7 +219,7 @@ export async function syncCampaignPage({ database: db, campaignId, ownerId, cred
           campaign_id, log_id, sender_player_id, received_at, kind, assets, message
         ) VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (campaign_id, log_id) DO NOTHING
-      `, [campaignId, event.id, event.sender, event.timestamp * 1000, event.kind, event.assets, event.message]);
+      `, [campaignId, event.id, event.sender, event.timestamp * 1000, event.kind, JSON.stringify(event.assets), event.message]);
     }
     const completedThrough = next === null ? Number(prepared.parameters.to) : null;
     const nextParameters = next ?? {
