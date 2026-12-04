@@ -88,6 +88,7 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
     if (campaign.entry_mode !== 'transfer') return { state: 'not_transfer' };
     if (campaign.cancelled_at !== null) return { state: 'cancelled' };
     if (campaign.drawn_at !== null) return { state: 'already_drawn' };
+    if (campaign.paused_at != null) return { state: 'paused' };
     if (campaign.closes_at === null) return { state: 'awaiting_minimum' };
     if (now < Number(campaign.closes_at)) return { state: 'entry_open' };
 
