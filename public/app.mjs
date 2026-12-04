@@ -229,42 +229,6 @@ function displayDate(value) {
   return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString();
 }
 
-function showCampaignEntryToken(token, campaign) {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'entry-token-dialog';
-  const panel = element('div', '');
-  panel.className = 'entry-token-dialog-panel';
-  const heading = element('h2', 'You’re enrolled!');
-  const message = element('p', `Use this campaign code when sending your entry item for “${campaign.title}”. The code is shared by every participant in this campaign.`);
-  const code = element('code', token);
-  code.className = 'campaign-entry-token';
-  const actions = element('div', '');
-  actions.className = 'campaign-entry-token-row';
-  const copy = element('button', 'Copy code');
-  copy.className = 'primary';
-  copy.type = 'button';
-  copy.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(token);
-      copy.textContent = 'Copied!';
-    } catch {
-      code.classList.add('campaign-entry-token-selectable');
-      copy.textContent = 'Select code to copy';
-    }
-  };
-  const close = element('button', 'Continue');
-  close.className = 'secondary';
-  close.type = 'button';
-  close.onclick = () => dialog.close();
-  actions.append(copy, close);
-  panel.append(heading, message, code, actions,
-    element('p', 'Paste this exact code into the Torn transfer message field.'));
-  dialog.append(panel);
-  document.body.append(dialog);
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
-  dialog.showModal();
-}
-
 async function showCampaignDetails(draw, trigger) {
   const root = $('campaign-details-content');
   root.replaceChildren(element('p', 'Loading campaign details…'));
@@ -413,9 +377,8 @@ async function showCampaignDetails(draw, trigger) {
     if (campaign.entry_mode === 'transfer' && !data.isHost) {
       const enrollment = detailSection(root, 'Participation');
       if (!currentViewer) {
-        const prompt = element('p', 'Sign in with your Torn API key to check your enrollment and receive your unique transfer message code.');
-        enrollment.append(prompt);
-        const signIn = element('button', 'Sign in to enroll');
+        enrollment.append(element('p', 'Sign in with your Torn account to view the campaign transfer code and have your participation detected automatically.'));
+        const signIn = element('button', 'Sign in');
         signIn.className = 'primary enrollment-action';
         signIn.onclick = () => {
           const dialog = $('signin-dialog');
@@ -426,41 +389,16 @@ async function showCampaignDetails(draw, trigger) {
         };
         enrollment.append(signIn);
       } else {
-        const isEnrolled = Boolean(data.enrolled);
-        const statusBadge = element('span', isEnrolled ? 'ENROLLED' : 'NOT ENROLLED');
-        statusBadge.className = 'enrollment-status ' + (isEnrolled ? 'is-enrolled' : 'is-not-enrolled');
+        const detected = Boolean(data.enrolled);
+        const statusBadge = element('span', detected ? 'ENTRY DETECTED' : 'AWAITING TRANSFER');
+        statusBadge.className = 'enrollment-status ' + (detected ? 'is-enrolled' : 'is-not-enrolled');
         const statusRow = element('div', '');
         statusRow.className = 'enrollment-status-row';
         statusRow.append(statusBadge);
-        statusRow.append(element('p', isEnrolled
-          ? 'Your player account is enrolled in this campaign.'
-          : 'Your player account has not enrolled in this campaign yet.'));
+        statusRow.append(element('p', detected
+          ? 'A matching Torn transfer has been detected for your account.'
+          : 'Your participation will be detected automatically after you send the required item with the campaign code and the host syncs transfers.'));
         enrollment.append(statusRow);
-        const campaignOpen = campaign.drawn_at == null && campaign.cancelled_at == null &&
-          (campaign.closes_at == null || Number(campaign.closes_at) > Date.now());
-        if (isEnrolled) {
-          if (!data.entryToken) {
-            enrollment.append(element('p', 'Your enrollment is confirmed, but the transfer code could not be loaded. Refresh the page or contact the host.'));
-          } else {
-            detailItem(enrollment, 'Next step', 'Send the required entry asset directly in Torn and include the transfer message code shown above.');
-          }
-        } else if (campaignOpen) {
-          const enroll = element('button', 'Enroll in campaign');
-          enroll.className = 'primary enrollment-action';
-          enroll.onclick = () => act(enroll, async () => {
-            const result = await request('/api/draws/' + encodeURIComponent(draw.id) + '/enroll', {});
-            if (!result.enrolled || typeof result.entryToken !== 'string' || !result.entryToken.trim()) {
-              throw new Error('Enrollment was saved, but the campaign transfer code was not returned. Please reopen campaign details and try again.');
-            }
-            // Refresh the campaign dialog first. The token dialog must be opened last
-            // so it remains the topmost modal and cannot be covered by campaign details.
-            await showCampaignDetails(draw, trigger);
-            showCampaignEntryToken(result.entryToken, campaign);
-          });
-          enrollment.append(enroll);
-        } else {
-          enrollment.append(element('p', 'This campaign is no longer accepting enrollments.'));
-        }
       }
     }
     if (data.isHost && campaign.entry_mode === 'transfer' && campaign.drawn_at === null && campaign.cancelled_at === null) {
