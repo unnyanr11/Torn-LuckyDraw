@@ -22,5 +22,11 @@
         }
       ]
     }
+  ],
+  "rewrites": [
+    {
+      "source": "/campaign",
+      "destination": "/index.html"
+    }
   ]
 }
