@@ -48,7 +48,7 @@ BEGIN
     PERFORM cron.schedule(
       'lucky-draw-purge-expired-transfer-logs',
       '17 3 * * *',
-      $$SELECT torn_lucky_draw.purge_expired_transfer_logs();$$
+      $job$SELECT torn_lucky_draw.purge_expired_transfer_logs();$job$
     );
   END IF;
 END $$;
