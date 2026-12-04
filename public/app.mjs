@@ -128,7 +128,17 @@ function detailItem(root, title, description = '') {
   const item = element('div', '');
   item.className = 'detail-item';
   item.append(element('strong', title));
-  if (description) item.append(element('p', description));
+  if (description) {
+    const points = String(description).split(' · ').map(value => value.trim()).filter(Boolean);
+    if (points.length > 1) {
+      const list = element('ul', '');
+      list.className = 'detail-bullet-list';
+      for (const point of points) list.append(element('li', point));
+      item.append(list);
+    } else {
+      item.append(element('p', description));
+    }
+  }
   root.append(item);
   return item;
 }
