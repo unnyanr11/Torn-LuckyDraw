@@ -27,6 +27,44 @@ window.addEventListener('scroll', saveViewState, { passive: true });
 const dialog = $('host');
 const reportDialog = $('report-dialog');
 const campaignDialog = $('campaign-dialog');
+const notificationsDialog = $('notifications-dialog');
+const notificationList = $('notifications-list');
+
+$('open-notifications').addEventListener('click', () => { void loadNotifications(true); });
+$('close-notifications').addEventListener('click', () => notificationsDialog.close());
+$('mark-all-read').addEventListener('click', () => act($('mark-all-read'), async () => {
+  await request('/api/notifications/read-all', {});
+  await loadNotifications(true);
+}));
+async function loadNotifications(open = false) {
+  if (!currentViewer) return;
+  const data = await request('/api/notifications');
+  $('notification-count').textContent = data.unread ? '(' + data.unread + ')' : '';
+  notificationList.replaceChildren();
+  if (!data.notifications.length) notificationList.append(element('p', 'You have no notifications yet.'));
+  for (const notification of data.notifications) {
+    const item = element('article', '');
+    item.className = 'notification-item' + (notification.read_at == null ? ' is-unread' : '');
+    item.append(element('strong', notification.title), element('p', notification.message),
+      element('time', displayDate(notification.created_at)));
+    if (notification.read_at == null) {
+      const mark = element('button', 'Mark as read');
+      mark.className = 'secondary';
+      mark.onclick = () => act(mark, async () => {
+        await request('/api/notifications/' + encodeURIComponent(notification.id) + '/read', {});
+        await loadNotifications(false);
+      });
+      item.append(mark);
+    }
+    if (notification.campaign_id) {
+      const view = element('a', 'View campaign');
+      view.href = '/campaign?id=' + encodeURIComponent(notification.campaign_id);
+      item.append(view);
+    }
+    notificationList.append(item);
+  }
+  if (open && !notificationsDialog.open) notificationsDialog.showModal();
+}
 let reportedDrawId;
 
 async function request(path, body) {
@@ -599,8 +637,10 @@ async function refresh() {
   $('signin').hidden = Boolean(viewer);
   $('account').hidden = !viewer;
   $('open-create').hidden = !viewer;
+  $('open-notifications').hidden = !viewer;
   $('player').textContent = viewer ? viewer.name + ' [' + viewer.id + ']' : '';
   currentViewer = viewer;
+  if (viewer) loadNotifications(false).catch(() => {});
   if (viewer && $('signin-dialog')?.open) $('signin-dialog').close();
   currentCampaigns = campaigns;
   renderDraws();
