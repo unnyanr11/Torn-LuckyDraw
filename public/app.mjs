@@ -47,14 +47,30 @@ function card(draw, viewer) {
   node.append(edge);
   node.append(element('h3', draw.title));
   if (draw.description) node.append(element('p', draw.description));
-  node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
-  if (draw.drawn_at !== null) {
+  if (draw.entry_mode === 'transfer') {
+    const verified = Number(draw.verified_entries ?? 0);
+    node.append(element('p', `${verified} / ${draw.minimum_entries} verified entries · ${draw.quantity_per_ticket} ${draw.entry_item} per entry`));
+    node.append(element('p', draw.closes_at
+      ? 'Entries close ' + new Date(draw.closes_at).toLocaleString()
+      : 'Waiting for the minimum verified entries.'));
+  } else {
+    node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
+  }
+  if (draw.cancelled_at !== null) {
+    const result = element('p', 'Campaign cancelled.');
+    result.className = 'result';
+    node.append(result);
+  } else if (draw.drawn_at !== null && draw.entry_mode === 'transfer' && draw.reveal_at && Date.parse(draw.reveal_at) > Date.now()) {
+    const result = element('p', 'Winners sealed · Results reveal ' + new Date(draw.reveal_at).toLocaleString());
+    result.className = 'result';
+    node.append(result);
+  } else if (draw.drawn_at !== null) {
     const result = element('p', draw.winner_id ? `Winner: ${draw.winner_name} [${draw.winner_id}]` : 'Closed with no entries.');
     result.className = 'result';
     node.append(result);
   } else if (draw.entered) {
     node.append(element('p', 'Your entry is confirmed.'));
-  } else if (viewer && !draw.is_creator && draw.closes_at > Date.now()) {
+  } else if (draw.entry_mode !== 'transfer' && viewer && !draw.is_creator && draw.closes_at > Date.now()) {
     const enter = element('button', 'Enter free');
     enter.className = 'primary';
     enter.onclick = () => act(enter, async () => {
