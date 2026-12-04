@@ -159,6 +159,7 @@ async function showCampaignDetails(draw, trigger) {
       detailItem(overview, 'Log sync', data.sync.checked_through
         ? 'Checked through ' + new Date(Number(data.sync.checked_through) * 1000).toLocaleString()
         : 'No received logs checked yet');
+      if (data.sync.last_error) detailItem(overview, 'Latest sync warning', data.sync.last_error);
     }
     if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost &&
         campaign.drawn_at === null && campaign.cancelled_at === null &&
