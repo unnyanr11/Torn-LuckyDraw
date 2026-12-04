@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { tornGet } from './torn.mjs';
+import { decryptTornKey, encryptTornKey } from './lucky-draw-credentials.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const expiry = 12 * 60 * 60 * 1000;
@@ -57,7 +58,7 @@ export async function verifyTornIdentity(key, fetcher = fetch) {
   return { id, name };
 }
 
-export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false }) {
+export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false, credentialSecret = process.env.LUCKY_DRAW_KEY_ENCRYPTION_SECRET }) {
   const assets = serveAssets ? loadAssets() : new Map();
   const cookie = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
 
@@ -178,6 +179,14 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           await tx.query('DELETE FROM torn_lucky_draw.sessions WHERE token_hash = $1 OR expires_at <= $2', [tokenHash, now]);
           await tx.query('INSERT INTO torn_lucky_draw.sessions VALUES ($1, $2, $3, $4)',
             [digest(nextToken), player.id, player.name, now + expiry]);
+          if (credentialSecret) {
+            const encryptedKey = encryptTornKey(body.key, credentialSecret);
+            await tx.query(`
+              INSERT INTO torn_lucky_draw.api_credentials (player_id, encrypted_key, updated_at)
+              VALUES ($1, $2, $3)
+              ON CONFLICT (player_id) DO UPDATE SET encrypted_key = EXCLUDED.encrypted_key, updated_at = EXCLUDED.updated_at
+            `, [player.id, encryptedKey, now]);
+          }
         });
         res.setHeader('Set-Cookie', 'draw_session=' + nextToken + '; Max-Age=43200; ' + cookie);
         return send(200, player);
@@ -211,6 +220,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           return send(201, { id });
         }
 
+        if (!credentialSecret) {
+          throw new RequestError(503, 'Verified-transfer campaigns require LUCKY_DRAW_KEY_ENCRYPTION_SECRET to be configured by the site administrator.');
+        }
         const audience = body.audience ?? 'all';
         const factionId = body.factionId == null ? null : Number(body.factionId);
         const entryItem = typeof body.entryItem === 'string' ? body.entryItem.trim() : '';
