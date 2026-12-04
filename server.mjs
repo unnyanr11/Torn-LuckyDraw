@@ -533,7 +533,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             [excludeMatch[1], excludeMatch[2], note],
           );
           if (!receipt) throw new RequestError(404, 'Receipt is not eligible for host review or was already resolved.');
-          if (receipt.state === 'refund') {
+          {
             const { rows: [submission] } = await tx.query(
               'DELETE FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND transfer_reference = $2 RETURNING quantity',
               [excludeMatch[1], receipt.log_id],
