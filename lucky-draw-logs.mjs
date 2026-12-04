@@ -91,7 +91,7 @@ export function receivedLogTypeIds(payload) {
   const ids = ['Money receive', 'Item receive'].map(title =>
     payload.logtypes.find(type => type.title === title)?.id);
   if (ids.some(id => !Number.isSafeInteger(id) || id < 1)) {
-    throw new Error('Torn receive-log type definitions are unavailable.');
+    throw new Error('Torn receive-log type definitions are unavailable in the catalogue.');
   }
   return ids.join(',');
 }
