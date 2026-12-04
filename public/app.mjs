@@ -51,6 +51,21 @@ async function act(button, task, report = status) {
   finally { button.disabled = false; }
 }
 
+function campaignAudienceLabel(draw) {
+  if (draw.audience === 'new_players') return 'New players only';
+  if (draw.audience === 'faction') return draw.faction_id ? `Faction members · Faction #${draw.faction_id}` : 'Faction members';
+  return 'All Torn players';
+}
+
+function prizeSummary(draw) {
+  const prizes = Array.isArray(draw.prizes) ? draw.prizes : [];
+  if (!prizes.length) return 'Prize details not provided';
+  if (draw.prize_mode === 'pool') {
+    return prizes.map((prize, index) => `Tier ${index + 1}: ${prize.percentage}% of the entry pool`).join(' · ');
+  }
+  return prizes.map((prize, index) => `Tier ${index + 1}: ${prize.quantity} × ${prize.item}`).join(' · ');
+}
+
 function card(draw, viewer) {
   const node = element('article', '');
   node.className = 'surface draw-card';
@@ -60,6 +75,7 @@ function card(draw, viewer) {
   node.append(edge);
   node.append(element('h3', draw.title));
   if (draw.description) node.append(element('p', draw.description));
+  node.append(element('p', campaignAudienceLabel(draw)));
   if (draw.entry_mode === 'transfer') {
     const verified = Number(draw.verified_entries ?? 0);
     node.append(element('p', `${verified} / ${draw.minimum_entries} verified entries · ${draw.quantity_per_ticket} ${draw.entry_item} per entry`));
@@ -67,6 +83,10 @@ function card(draw, viewer) {
     node.append(element('p', draw.closes_at
       ? 'Entries close ' + new Date(draw.closes_at).toLocaleString()
       : 'Waiting for the minimum verified entries.'));
+    node.append(element('p', draw.deposit_mode === 'range'
+      ? `Entry deposit: ${draw.quantity_per_ticket}–${draw.maximum_deposit} ${draw.entry_item}`
+      : `Entry deposit: ${draw.quantity_per_ticket} ${draw.entry_item}`));
+    node.append(element('p', 'Prizes: ' + prizeSummary(draw)));
   } else {
     node.append(element('p', `${draw.entry_count} entries · Closes ${new Date(draw.closes_at).toLocaleString()}`));
   }
@@ -178,11 +198,31 @@ async function showCampaignDetails(draw, trigger) {
     root.replaceChildren();
     const overview = detailSection(root, 'Campaign status');
     detailItem(overview, campaign.title, campaign.description || 'No description');
+    detailItem(overview, 'Who can participate', campaignAudienceLabel(campaign));
     detailItem(overview,
       campaign.entry_mode === 'transfer'
         ? `${campaign.entry_item} · ${campaign.quantity_per_ticket} per entry · ${campaign.verified_entries ?? 0} / ${campaign.minimum_entries} verified`
         : `${campaign.entry_count ?? 0} free entries`,
       campaign.closes_at ? 'Closes ' + new Date(Number(campaign.closes_at)).toLocaleString() : 'Waiting for the minimum entry threshold');
+    if (campaign.entry_mode === 'transfer') {
+      detailItem(overview, 'Entry deposit',
+        campaign.deposit_mode === 'range'
+          ? `Between ${campaign.quantity_per_ticket} and ${campaign.maximum_deposit} ${campaign.entry_item} per entry`
+          : `${campaign.quantity_per_ticket} ${campaign.entry_item} per entry`);
+      detailItem(overview, 'Prize configuration',
+        `${campaign.prize_mode === 'pool' ? 'Percentage of collected entry pool' : 'Fixed item prizes'} · ${prizeSummary(campaign)}`);
+      detailItem(overview, 'Entry threshold',
+        `${campaign.minimum_entries} verified entries required${campaign.days_after_threshold ? `; closes ${campaign.days_after_threshold} days after threshold is reached` : ''}`);
+      detailItem(overview, 'Winner reveal delay',
+        campaign.reveal_delay_hours ? `${campaign.reveal_delay_hours} hours after finalization` : 'Not specified');
+      if (campaign.max_tickets_per_player) detailItem(overview, 'Entry limit per player', String(campaign.max_tickets_per_player));
+      if (campaign.fair_entry_rules) {
+        const rules = typeof campaign.fair_entry_rules === 'string'
+          ? campaign.fair_entry_rules
+          : JSON.stringify(campaign.fair_entry_rules, null, 2);
+        detailItem(overview, 'Fair-entry rules', rules);
+      }
+    }
     if (campaign.reveal_at) detailItem(overview, 'Winner reveal', new Date(Number(campaign.reveal_at)).toLocaleString());
     if (campaign.cancellation_reason) detailItem(overview, 'Cancellation reason', campaign.cancellation_reason);
     if (data.entryToken) {
