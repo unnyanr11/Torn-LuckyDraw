@@ -444,3 +444,46 @@ dialog form button { justify-self: start; }
     padding: .8rem 1rem;
   }
 }
+
+
+/* Minimal public campaign cards: all operational details live in Campaign details. */
+.draw-card-compact {
+  align-items: stretch;
+  gap: .75rem;
+  min-height: 0;
+  padding: clamp(1rem, 2.4vw, 1.35rem);
+}
+.draw-card-compact > h3 {
+  margin: 0;
+  font-size: 1.3rem;
+  letter-spacing: -.04em;
+}
+.draw-card-compact .draw-card-description {
+  color: #c1c2ce;
+  font-size: .92rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+.draw-host {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .5rem;
+  padding-top: .65rem;
+  border-top: 1px solid #ffffff14;
+  color: #aeb0bf;
+  font-size: .8rem;
+}
+.draw-host-profile {
+  color: #c9bbff;
+  font-weight: 650;
+  text-decoration: none;
+  text-underline-offset: .2em;
+}
+.draw-host-profile:hover { text-decoration: underline; color: #e3dbff; }
+.draw-card-compact > .primary {
+  align-self: flex-start;
+  margin-top: .1rem;
+  min-height: 42px;
+  padding-inline: 1rem;
+}
