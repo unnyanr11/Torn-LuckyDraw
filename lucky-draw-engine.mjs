@@ -55,3 +55,83 @@ export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity, ent
   }
   return winners;
 }
+
+/** Finalize once the host log scan has covered the closing boundary. Winners are immutable and remain sealed until reveal_at. */
+export async function finalizeTransferCampaign(db, campaignId, now = Date.now()) {
+  return db.transaction(async tx => {
+    const { rows: [campaign] } = await tx.query(
+      'SELECT * FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+      [campaignId],
+    );
+    if (!campaign) return { state: 'missing' };
+    if (campaign.entry_mode !== 'transfer') return { state: 'not_transfer' };
+    if (campaign.cancelled_at !== null) return { state: 'cancelled' };
+    if (campaign.drawn_at !== null) return { state: 'already_drawn' };
+    if (campaign.closes_at === null) return { state: 'awaiting_minimum' };
+    if (now < Number(campaign.closes_at)) return { state: 'entry_open' };
+
+    const { rows: [sync] } = await tx.query(
+      'SELECT checked_through, has_more FROM torn_lucky_draw.sync_state WHERE campaign_id = $1 FOR UPDATE',
+      [campaignId],
+    );
+    if (!sync || sync.has_more || Number(sync.checked_through ?? 0) < Math.floor(Number(campaign.closes_at) / 1000)) {
+      return { state: 'awaiting_log_sync' };
+    }
+    const { rows: [unresolved] } = await tx.query(
+      "SELECT count(*)::integer AS count FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state IN ('pending', 'awaiting_eligibility')",
+      [campaignId],
+    );
+    if (Number(unresolved.count) > 0) return { state: 'awaiting_eligibility' };
+
+    const { rows: [stats] } = await tx.query(
+      `SELECT count(DISTINCT player_id)::integer AS players,
+              coalesce(sum(quantity), 0)::bigint AS pool,
+              coalesce(sum(tickets), 0)::integer AS entries
+         FROM torn_lucky_draw.submissions
+        WHERE campaign_id = $1 AND status = 'approved'`,
+      [campaignId],
+    );
+    if (Number(stats.entries) < Number(campaign.minimum_entries)) {
+      await tx.query(
+        'UPDATE torn_lucky_draw.campaigns SET cancelled_at = $2, cancellation_reason = $3 WHERE id = $1',
+        [campaignId, now, 'The campaign closed without reaching its minimum verified-entry threshold.'],
+      );
+      return { state: 'insufficient_entries' };
+    }
+    const prizes = Array.isArray(campaign.prizes) ? campaign.prizes : JSON.parse(campaign.prizes ?? '[]');
+    if (Number(stats.players) < prizes.length) {
+      await tx.query(
+        'UPDATE torn_lucky_draw.campaigns SET cancelled_at = $2, cancellation_reason = $3 WHERE id = $1',
+        [campaignId, now, 'There were not enough distinct eligible players for every prize tier.'],
+      );
+      return { state: 'insufficient_players' };
+    }
+    const { rows: players } = await tx.query(
+      `SELECT player_id, min(player_name) AS player_name
+         FROM torn_lucky_draw.submissions
+        WHERE campaign_id = $1 AND status = 'approved'
+        GROUP BY player_id ORDER BY player_id`,
+      [campaignId],
+    );
+    const winners = choosePrizeWinners(players, prizes, campaign.prize_mode, Number(stats.pool), campaign.entry_item);
+    for (const winner of winners) {
+      await tx.query(`
+        INSERT INTO torn_lucky_draw.winners (
+          campaign_id, prize_rank, player_id, player_name, original_player_name,
+          prize_item, quantity, percentage
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `, [
+        campaignId, winner.prize_rank, winner.player_id, winner.player_name,
+        winner.original_player_name, winner.prize_item, winner.quantity, winner.percentage,
+      ]);
+    }
+    const first = winners[0];
+    const revealAt = Number(campaign.closes_at) + Number(campaign.reveal_delay_hours) * 3600000;
+    await tx.query(`
+      UPDATE torn_lucky_draw.campaigns
+         SET drawn_at = $2, reveal_at = $3, winner_id = $4, winner_name = $5, pool_quantity = $6
+       WHERE id = $1
+    `, [campaignId, now, revealAt, first.player_id, first.player_name, stats.pool]);
+    return { state: 'drawn', winners: winners.length, revealAt };
+  });
+}
