@@ -529,10 +529,22 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can exclude a receipt.');
           if (campaign.drawn_at !== null || campaign.cancelled_at !== null) throw new RequestError(409, 'The campaign is already final.');
           const { rows: [receipt] } = await tx.query(
-            "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $3 WHERE campaign_id = $1 AND log_id = $2 AND state = 'awaiting_eligibility' RETURNING *",
+            "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $3 WHERE campaign_id = $1 AND log_id = $2 AND state IN ('awaiting_eligibility', 'counted') RETURNING *",
             [excludeMatch[1], excludeMatch[2], note],
           );
-          if (!receipt) throw new RequestError(404, 'Receipt is not awaiting eligibility or was already resolved.');
+          if (!receipt) throw new RequestError(404, 'Receipt is not eligible for host review or was already resolved.');
+          if (receipt.state === 'refund') {
+            const { rows: [submission] } = await tx.query(
+              'DELETE FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND transfer_reference = $2 RETURNING quantity',
+              [excludeMatch[1], receipt.log_id],
+            );
+            if (submission) {
+              await tx.query(
+                'UPDATE torn_lucky_draw.campaigns SET pool_quantity = greatest(0, pool_quantity - $2) WHERE id = $1',
+                [excludeMatch[1], submission.quantity],
+              );
+            }
+          }
           await tx.query(`
             INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
