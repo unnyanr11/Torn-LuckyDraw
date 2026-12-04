@@ -25,6 +25,7 @@ test('transfer classifier rejects wrong assets, amount and sender', () => {
   assert.equal(classifyReceivedTransfer({ campaign, receipt: { ...receipt, sender: 9 }, entryItemId: 206 }).state, 'refund');
   assert.equal(classifyReceivedTransfer({ campaign, receipt: { ...receipt, assets: [{ item_id: 207, quantity: 4 }] }, entryItemId: 206 }).state, 'refund');
   assert.equal(classifyReceivedTransfer({ campaign, receipt: { ...receipt, assets: [{ item_id: 206, quantity: 8 }] }, entryItemId: 206 }).state, 'refund');
+  assert.equal(classifyReceivedTransfer({ campaign, receipt: { ...receipt, assets: [{ item_id: 206, quantity: 3 }] }, entryItemId: 206 }).state, 'refund');
   assert.equal(classifyReceivedTransfer({ campaign: { ...campaign, deposit_mode: 'fixed' }, receipt, entryItemId: 206 }).state, 'refund');
 });
 
