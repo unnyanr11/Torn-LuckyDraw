@@ -480,13 +480,14 @@ async function showCampaignDetails(draw, trigger) {
       }
     }
     if (data.refunds?.length) {
-      const refunds = detailSection(root, 'Refund queue');
+      const refunds = detailSection(root, 'Refund status');
       for (const refund of data.refunds) {
+        const verified = Boolean(refund.refund_verified_at);
         const item = detailItem(refunds,
-          `Player ${refund.sender_player_id} · ${refund.kind} · ${refund.refunded_at ? 'Refund recorded' : 'Refund required'}`,
-          `${refund.reason} · ${JSON.stringify(refund.assets)} · ${refund.refund_reference ?? ''}`);
+          `Player ${refund.sender_player_id} · ${refund.kind} · ${verified ? 'Received — verified from Torn logs' : 'Awaiting Torn log verification'}`,
+          `${refund.reason} · ${JSON.stringify(refund.assets)}`);
         if (data.isHost && refund.refund_token) {
-          const tokenLabel = element('strong', 'Refund confirmation token');
+          const tokenLabel = element('strong', 'Refund message token');
           const token = element('code', refund.refund_token);
           token.className = 'campaign-entry-token';
           const copyToken = element('button', 'Copy refund token');
@@ -498,24 +499,18 @@ async function showCampaignDetails(draw, trigger) {
               copyToken.textContent = 'Copied!';
             } catch {
               token.classList.add('campaign-entry-token-selectable');
-              status('Select and copy the refund confirmation token shown above.');
+              status('Select and copy the refund token shown above.');
             }
           };
           item.append(tokenLabel, token, copyToken);
-          item.append(element('p', 'Include this code in the Torn refund transfer message so the recipient can identify which campaign refund it belongs to. After sending the refund manually in Torn, record the transfer reference below.'));
-        }
-        if (data.isHost && refund.refunded_at == null) {
-          const mark = element('button', 'Mark refund sent');
-          mark.className = 'secondary';
-          mark.onclick = () => {
-            const reference = window.prompt('Enter the Torn refund transfer reference:');
-            if (reference === null) return;
-            void act(mark, async () => {
-              await request('/api/draws/' + draw.id + '/refunds/' + encodeURIComponent(refund.log_id) + '/mark', { reference });
-              await showCampaignDetails(draw, trigger);
-            });
-          };
-          item.append(mark);
+          item.append(element('p', 'Send the exact refund assets to this player in Torn and include this token in the transfer message. Receipt is marked complete only after the player’s incoming Torn log matches the token, your player ID, and the exact assets.'));
+          if (verified && refund.refund_received_log_id) {
+            item.append(element('p', 'Verified incoming Torn log: ' + refund.refund_received_log_id));
+          }
+        } else if (!data.isHost) {
+          item.append(element('p', verified
+            ? 'Your incoming Torn transfer log matched the refund token and expected assets.'
+            : 'The app is checking your incoming Torn logs. No action is needed. Sign in with your Torn account to allow verification.'));
         }
       }
     }
