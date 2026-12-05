@@ -46,6 +46,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/021_mediator_enable_flag.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/022_pool_allocations.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/023_enforce_cash_pool_allocations.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/024_preserve_mediator_inventory_history.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -270,6 +271,19 @@ test('free entries are durable across sessions and the scheduled result is publi
   const handlerForMediator = server.listeners('request')[0];
   const mediatorDepositRun = await handlerForMediator.processMediatorPrizeDeposits();
   assert.equal(mediatorDepositRun.ready, 1);
+  const refreshedMediatorLedger = await (await fetch(base + '/api/admin/mediator/campaigns', { headers: { cookie: unnyanAdmin } })).json();
+  assert.ok(Array.isArray(refreshedMediatorLedger.inventoryTransactions), 'administrator response includes item transaction history');
+  assert.ok(refreshedMediatorLedger.inventoryTransactions.some(item =>
+    item.campaign_id === fixedItemPrizeCampaign.id &&
+    item.movement_type === 'received_prize_deposit' &&
+    item.transaction_id === 'mediator-deposit-1' &&
+    Number(item.quantity) === 2
+  ), 'verified mediator prize deposit appears with its Torn log ID and quantity');
+  assert.ok(refreshedMediatorLedger.inventoryTransactions.some(item =>
+    item.campaign_id === transferCampaign.id &&
+    item.movement_type === 'received_entry' &&
+    item.transaction_id === 'receipt-1'
+  ), 'verified item entry appears in mediator transaction history');
   const { rows: [securedPrize] } = await postgres.query(
     'SELECT mediator_prize_status, mediator_prize_deposited_at FROM torn_lucky_draw.campaigns WHERE id = $1',
     [fixedItemPrizeCampaign.id],
