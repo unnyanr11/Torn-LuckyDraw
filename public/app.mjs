@@ -397,6 +397,7 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
         entry_verified: 'Entry verified',
         campaign_paused: 'Campaign paused by host',
         campaign_resumed: 'Campaign resumed by host',
+        campaign_cancelled: 'Campaign cancelled',
         draw_finalized: 'Winner selection completed',
         winner_prize_sent: 'Prize payment recorded',
         winner_prize_received: 'Winner confirmed prize receipt',
@@ -411,7 +412,8 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
               ? `${payload.eligiblePlayers} eligible players · ${payload.prizeTiers} prize tiers · SHA-256 seed commitment: ${payload.seedCommitment || 'Recorded'}`
               : event.event_type === 'winner_prize_sent' || event.event_type === 'winner_prize_received'
                 ? `${payload.playerName || 'Winner'} · ${payload.quantity || ''} ${payload.item || ''}`
-                : '';
+                : event.event_type === 'campaign_cancelled' ? (payload.reason || 'The host cancelled this campaign.')
+                  : '';
         item.append(element('strong', labels[event.event_type] || event.event_type.replaceAll('_', ' ')));
         if (detail) item.append(element('p', detail));
         item.append(element('time', displayDate(event.created_at)));
@@ -481,6 +483,7 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
       const cancel = element('button', 'Cancel campaign');
       cancel.className = 'secondary';
       cancel.onclick = () => {
+        if (!window.confirm('Cancel this campaign? Verified transfer entrants will be added to the refund queue.')) return;
         const note = window.prompt('Why are you cancelling this campaign?');
         if (note === null) return;
         void act(cancel, async () => {
@@ -490,6 +493,10 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
         });
       };
       actions.append(pause, cancel);
+    }
+    if (campaign.cancelled_at != null && campaign.cancellation_reason) {
+      const cancelled = detailSection(root, 'Cancellation');
+      cancelled.append(element('p', campaign.cancellation_reason));
     }
     if (data.submissions?.length) {
       const submissions = detailSection(root, data.isHost ? 'Verified entries' : 'Your entries');
