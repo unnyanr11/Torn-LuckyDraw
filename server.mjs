@@ -3,7 +3,9 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { tornGet } from './torn.mjs';
 import { decryptTornKey, encryptTornKey } from './lucky-draw-credentials.mjs';
-import { checkCampaignEligibility, syncCampaignPage } from './lucky-draw-sync.mjs';
+import { checkCampaignEligibility } from './lucky-draw-sync.mjs';
+import { campaignReceivedLogs, nextReceivedLogParameters, receivedLogTypeIds } from './lucky-draw-logs.mjs';
+import { classifyReceivedTransfer } from './lucky-draw-engine.mjs';
 import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -85,33 +87,46 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     });
   }
 
-  async function processTransferCampaigns(now = Date.now()) {
-    if (!credentialSecret) return;
-    const { rows } = await db.query(`
-      SELECT c.id, c.creator_id
-        FROM torn_lucky_draw.campaigns c
-        JOIN torn_lucky_draw.sync_state s ON s.campaign_id = c.id
-       WHERE c.entry_mode = 'transfer' AND c.drawn_at IS NULL AND c.cancelled_at IS NULL
-         AND (s.last_sync_at IS NULL OR s.last_sync_at <= $1)
-       ORDER BY c.closes_at NULLS FIRST, c.id
-       LIMIT 1
-    `, [now - 60000]);
-    for (const campaign of rows) {
-      try {
-        await syncCampaignPage({
-          database: db, campaignId: campaign.id, ownerId: campaign.creator_id,
-          credentialSecret, torn, now,
-        });
-        await finalizeTransferCampaign(db, campaign.id, now);
-      } catch (error) {
-        const message = String(error?.message ?? 'Unknown transfer sync error').slice(0, 500);
-        await db.query(
-          'UPDATE torn_lucky_draw.sync_state SET last_error = $2 WHERE campaign_id = $1',
-          [campaign.id, message],
-        ).catch(() => {});
-        console.error('Transfer campaign sync failed', { campaignId: campaign.id, message });
+  const logReadCache = new Map();
+  const logReadInFlight = new Map();
+
+  async function readCampaignHostLogs(campaign, now = Date.now()) {
+    const cached = logReadCache.get(campaign.id);
+    if (cached && cached.expiresAt > now) return cached.value;
+    if (logReadInFlight.has(campaign.id)) return logReadInFlight.get(campaign.id);
+    const pending = (async () => {
+      if (!credentialSecret) throw new RequestError(503, 'Campaign log verification is not configured.');
+      const { rows: [credential] } = await db.query(
+        'SELECT encrypted_key FROM torn_lucky_draw.api_credentials WHERE player_id = $1',
+        [campaign.creator_id],
+      );
+      if (!credential) throw new RequestError(503, 'The host has not connected a Torn API key.');
+      const hostKey = decryptTornKey(credential.encrypted_key, credentialSecret);
+      const types = receivedLogTypeIds(await torn('/torn/logtypes', hostKey));
+      let parameters = {
+        from: String(Math.max(0, Math.floor(Number(campaign.created_at ?? now) / 1000))),
+        to: String(Math.floor(now / 1000)),
+        limit: '100',
+      };
+      const matches = [];
+      let pages = 0;
+      let complete = false;
+      while (pages < 20) {
+        const query = new URLSearchParams({ ...parameters, log: types });
+        const payload = await torn('/user/log?' + query.toString(), hostKey);
+        matches.push(...campaignReceivedLogs(payload, campaign.entry_token));
+        pages++;
+        const next = nextReceivedLogParameters(payload, parameters);
+        if (next === null) { complete = true; break; }
+        parameters = next;
       }
-    }
+      const value = { matches, complete, checkedAt: now, pages };
+      logReadCache.set(campaign.id, { value, expiresAt: now + 15000 });
+      return value;
+    })();
+    logReadInFlight.set(campaign.id, pending);
+    try { return await pending; }
+    finally { logReadInFlight.delete(campaign.id); }
   }
 
   const handler = async (req, res) => {
@@ -142,16 +157,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         'SELECT player_id::double precision AS id, player_name AS name FROM torn_lucky_draw.sessions s WHERE token_hash = $1 AND expires_at > $2 AND EXISTS (SELECT 1 FROM torn_lucky_draw.accounts a WHERE a.player_id = s.player_id)',
         [tokenHash, now],
       )).rows[0] ?? null : null;
-
-      if (req.method === 'GET' && pathname === '/api/cron/transfer-sync') {
-        const secret = process.env.CRON_SECRET;
-        if (!secret || req.headers.authorization !== 'Bearer ' + secret) {
-          throw new RequestError(401, 'Unauthorized scheduled task.');
-        }
-        stage = 'transfer_cron';
-        await processTransferCampaigns(now);
-        return send(200, { processed: true });
-      }
 
       if (req.method === 'GET' && pathname === '/api/draws') {
         stage = 'draw_list';
@@ -217,14 +222,58 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         campaign.creator_name = hostAccount?.player_name ?? 'Torn player';
         const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
         const isAdmin = Boolean(viewer && adminIds.has(String(viewer.id)));
-        // Participation is detected from actual matching transfer activity, not a manual
-        // enrollment click. A matching receipt is recorded when the host syncs Torn logs.
-        const participation = viewer && campaign.entry_mode === 'transfer'
-          ? (await db.query(
-            'SELECT 1 FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 UNION ALL SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 LIMIT 1',
-            [campaign.id, viewer.id],
-          )).rows[0] ?? null
-          : null;
+        // Read the host's Torn log directly. Matching transfers are evaluated in memory;
+        // raw log pages and receipt rows are never written by this verification path.
+        let participation = { state: 'not_checked', reason: null, transfer: null, checkedAt: null };
+        if (viewer && !isHost && campaign.entry_mode === 'transfer') {
+          try {
+            const logRead = await readCampaignHostLogs(campaign, now);
+            const ownMatches = logRead.matches
+              .filter(entry => Number(entry.sender) === Number(viewer.id))
+              .sort((a, b) => b.timestamp - a.timestamp);
+            if (ownMatches.length) {
+              const pauseWindows = (await db.query(
+                'SELECT paused_at, resumed_at FROM torn_lucky_draw.campaign_pauses WHERE campaign_id = $1',
+                [campaign.id],
+              )).rows;
+              const eligibility = await checkCampaignEligibility({
+                database: db, campaign, playerId: viewer.id, credentialSecret, torn,
+              });
+              const decision = classifyReceivedTransfer({
+                campaign,
+                receipt: { sender: ownMatches[0].sender, timestamp: ownMatches[0].timestamp, kind: ownMatches[0].kind, assets: ownMatches[0].assets },
+                entryItemId: campaign.entry_item_id,
+                alreadyEntered: false,
+                enrolled: true,
+                level: eligibility.level ?? null,
+                factionId: eligibility.factionId ?? null,
+                pausedAtReceipt: pauseWindows.some(window =>
+                  ownMatches[0].timestamp * 1000 >= Number(window.paused_at) &&
+                  (window.resumed_at == null || ownMatches[0].timestamp * 1000 < Number(window.resumed_at))),
+              });
+              participation = {
+                state: decision.state === 'counted' ? 'successful' : decision.state === 'refund' ? 'invalid' : 'pending',
+                reason: decision.reason,
+                transfer: { kind: ownMatches[0].kind, assets: ownMatches[0].assets, timestamp: ownMatches[0].timestamp },
+                checkedAt: logRead.checkedAt,
+              };
+            } else {
+              participation = {
+                state: logRead.complete ? 'awaiting_transfer' : 'checking_incomplete',
+                reason: logRead.complete ? null : 'The host log history is too large to verify in one request. Try checking again.',
+                transfer: null,
+                checkedAt: logRead.checkedAt,
+              };
+            }
+          } catch (error) {
+            participation = {
+              state: 'unavailable',
+              reason: error instanceof RequestError ? error.message : 'The host Torn logs could not be checked right now.',
+              transfer: null,
+              checkedAt: now,
+            };
+          }
+        }
         const revealed = campaign.entry_mode !== 'transfer' || (campaign.reveal_at != null && Number(campaign.reveal_at) <= now);
         const publicCampaign = { ...campaign };
         delete publicCampaign.entry_token;
@@ -276,7 +325,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
           : null;
         return send(200, {
-          campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(participation),
+          campaign: publicCampaign, isHost, isAdmin, enrolled: participation.state === 'successful', participation,
           entryToken: viewer || isHost ? campaign.entry_token : null,
           isFavorite, activity: activity.rows,
           submissions: submissions.rows, receipts: receipts.rows,
@@ -584,21 +633,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           [campaign.id, viewer.id, 'player_enrolled', 'participant', JSON.stringify({ playerName: viewer.name }), now],
         );
         return send(200, { enrolled: true, entryToken: campaign.entry_token });
-      }
-
-      const syncMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/sync$/.exec(pathname);
-      if (syncMatch) {
-        stage = 'transfer_sync';
-        const { rows: [syncCampaign] } = await db.query('SELECT creator_id, paused_at FROM torn_lucky_draw.campaigns WHERE id = $1', [syncMatch[1]]);
-        if (!syncCampaign) throw new RequestError(404, 'Campaign not found.');
-        if (String(syncCampaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can synchronize this campaign.');
-        if (syncCampaign.paused_at != null) throw new RequestError(409, 'Resume the campaign before synchronizing transfers.');
-        const result = await syncCampaignPage({
-          database: db, campaignId: syncMatch[1], ownerId: viewer.id,
-          credentialSecret, torn, now,
-        });
-        const finalization = await finalizeTransferCampaign(db, syncMatch[1], now);
-        return send(200, { ...result, finalization });
       }
 
       const overrideMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/override$/.exec(pathname);
