@@ -504,8 +504,9 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
         const row = detailItem(submissions,
           `${submission.player_name} [${submission.player_id}] · ${submission.quantity} ${campaign.entry_item ?? ''}`,
           `Recorded ${new Date(Number(submission.created_at)).toLocaleString()}`);
-        const badge = element('span', submission.status === 'approved' ? 'VERIFIED' : String(submission.status).toUpperCase());
-        badge.className = 'submission-status submission-status-' + String(submission.status).toLowerCase();
+        const entryState = submission.refunded_at != null ? 'refunded' : String(submission.status).toLowerCase();
+        const badge = element('span', entryState === 'refunded' ? 'REFUNDED' : entryState === 'approved' ? 'VERIFIED' : entryState.toUpperCase());
+        badge.className = 'submission-status submission-status-' + entryState;
         row.append(badge);
       }
     }
