@@ -294,6 +294,11 @@ test('free entries are durable across sessions and the scheduled result is publi
   const playerNotifications = await (await fetch(base + '/api/notifications', { headers: { cookie: player } })).json();
   assert.ok(playerNotifications.notifications.some(n => n.campaign_id === cancellationCampaign.id && n.event_type === 'campaign_cancelled'));
   const cancellationDetails = await (await fetch(base + '/api/draws/' + cancellationCampaign.id, { headers: { cookie: player } })).json();
+  assert.equal(cancellationDetails.campaign.host_reliability.verifiedRefunds, 1);
+  assert.equal(cancellationDetails.campaign.host_reliability.verifiedPrizes, 1);
+  assert.equal(cancellationDetails.campaign.host_reliability.score, null);
+  assert.equal(cancellationDetails.hostRefundHistory.length, 1);
+  assert.equal(cancellationDetails.hostRefundHistory[0].title, 'Insufficient entry campaign');
   assert.equal(cancellationDetails.refunds.length, 1);
   assert.equal(cancellationDetails.refunds[0].refund_token, undefined);
   assert.ok(cancellationDetails.campaign.cancelled_at);
