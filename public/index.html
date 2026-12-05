@@ -20,7 +20,7 @@
     <div class="hero">
       <h1>Lucky draws</h1>
       <p>Create free draws or verified Torn transfer campaigns. One entry per player.</p>
-      <div class="hero-actions"><button id="open-create" class="primary" type="button" hidden>Create a draw <span aria-hidden="true">＋</span></button><button id="open-admin-disputes" class="secondary" type="button" hidden>Review disputes</button></div>
+      <div class="hero-actions"><button id="open-create" class="primary" type="button" hidden>Create a draw <span aria-hidden="true">＋</span></button><button id="open-admin-disputes" class="secondary" type="button" hidden>Review disputes</button><button id="open-admin-mediator" class="secondary" type="button" hidden>Item mediator</button></div>
     </div>
     <p id="status" role="status"></p>
     <dialog id="signin-dialog" class="surface signin-dialog" aria-labelledby="signin-heading">
@@ -175,6 +175,13 @@
     </label>
     <p id="admin-disputes-status" role="status"></p>
     <div id="admin-disputes-list"></div>
+  </dialog>
+  <dialog id="admin-mediator-dialog" class="surface campaign-dialog" aria-labelledby="admin-mediator-heading">
+    <span class="light-edge" aria-hidden="true"></span>
+    <div class="dialog-head"><h2 id="admin-mediator-heading">Item mediator console</h2><button id="close-admin-mediator" class="secondary" type="button">Close</button></div>
+    <p class="form-note">Private administrator view for items received by Unnyan. Incoming custody is checked against Torn logs. Outgoing refunds and prizes must still be sent manually from Unnyan's Torn account using the generated message tokens.</p>
+    <p id="admin-mediator-status" role="status"></p>
+    <div id="admin-mediator-list"></div>
   </dialog>
   <dialog id="notifications-dialog" class="surface" aria-labelledby="notifications-heading">
     <div class="dialog-head"><h2 id="notifications-heading">Notifications</h2><button id="close-notifications" class="secondary" type="button">Close</button></div>
