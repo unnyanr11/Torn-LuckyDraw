@@ -253,7 +253,7 @@ async function showHostProfile(playerId, trigger) {
     note.className = 'form-note';
     intro.append(note);
     const history = detailSection(root, 'Campaign history',
-      data.campaigns.length >= data.campaignsLimit ? 'Showing the 20 most recent campaigns.' : 'Public campaign activity only.');
+      data.campaignsHasMore ? 'Showing the 20 most recent campaigns.' : 'Public campaign activity only.');
     if (!data.campaigns.length) history.append(element('p', 'No campaigns yet.'));
     for (const campaign of data.campaigns) {
       const row = element('article', '');
