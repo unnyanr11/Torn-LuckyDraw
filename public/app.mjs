@@ -584,8 +584,11 @@ async function showCampaignDetails(draw, trigger) {
     if (campaign.entry_mode === 'transfer') {
       detailItem(overview, 'Entry requirement',
         `${campaign.quantity_per_ticket} ${campaign.entry_item} per entry${campaign.deposit_mode === 'range' && campaign.maximum_deposit ? ` (up to ${campaign.maximum_deposit})` : ''}`);
-      if (campaign.mediator_enabled && String(campaign.entry_item).toLowerCase() !== 'cash') {
-        detailItem(overview, 'Item custody', 'Entry items are sent to Unnyan [4317919], not the campaign host.');
+      if (campaign.mediator_enabled) {
+        detailItem(overview, 'Item custody', 'All item entry transfers and item prizes for this campaign are routed through Unnyan [4317919], not the host.');
+        const trustNotice = element('p', 'Important: this is a single-account, trust-based mediator arrangement, not insured or guaranteed escrow. The app verifies incoming transfers and checks outgoing transfers against recipients’ Torn logs, but it cannot force a manual payout or reverse a Torn transfer. Confirm the mediator account ID before sending items.');
+        trustNotice.className = 'form-note mediator-trust-notice';
+        overview.append(trustNotice);
       }
       if (campaign.mediator_prize_status && campaign.mediator_prize_status !== 'not_required') {
         detailItem(overview, 'Fixed item prizes', campaign.mediator_prize_status === 'ready'
@@ -660,7 +663,7 @@ async function showCampaignDetails(draw, trigger) {
     }
     if (data.mediatorPrizeToken && (data.isHost || data.isAdmin)) {
       const deposit = detailSection(root, 'Host item-prize deposit',
-        'Send the exact item quantities below from the host account to Unnyan [4317919]. The campaign will not accept entries until Unnyan’s incoming Torn log confirms the full deposit.');
+        'Send the exact item quantities below from the host account to Unnyan [4317919]. The campaign will not accept entries until Unnyan’s incoming Torn log confirms the full deposit. Confirm the recipient ID carefully; transfers cannot be reversed by the app.');
       const token = element('code', data.mediatorPrizeToken);
       token.className = 'campaign-entry-token';
       const copy = element('button', 'Copy deposit token');
