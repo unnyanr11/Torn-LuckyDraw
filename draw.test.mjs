@@ -31,6 +31,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/006_transfer_sync.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/008_campaign_experience.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/009_refund_confirmation_tokens.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/010_log_verified_refunds.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -39,15 +40,19 @@ test('free entries are durable across sessions and the scheduled result is publi
     transaction: postgres.transaction.bind(postgres),
   };
   let transferToken;
+  let refundToken;
   const server = createApp({
     database, origin, credentialSecret: 'a'.repeat(64),
     verify: async key => ({ id: Number(key.slice(-1)), name: 'Player ' + Number(key.slice(-1)) }),
-    torn: async path => {
+    torn: async (path, key) => {
       if (path === '/torn/items') return { items: [{ id: 206, name: 'Xanax' }] };
       if (path === '/torn/logtypes') return { logtypes: [{ id: 1, title: 'Money receive' }, { id: 2, title: 'Item receive' }] };
       if (path.startsWith('/user/log?')) return {
-        log: [{ id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
-          data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } }],
+        log: key.endsWith('2') && refundToken
+          ? [{ id: 'refund-log-verified-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+              data: { sender: 1, items: [{ id: 206, qty: 10 }], message: 'Refund ' + refundToken } }]
+          : [{ id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+              data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } }],
         _metadata: { links: { next: null } },
       };
       throw new Error('Unexpected Torn endpoint ' + path);
@@ -186,18 +191,30 @@ test('free entries are durable across sessions and the scheduled result is publi
     [insufficientCampaign.id],
   );
   assert.equal(refundTask.log_id, 'insufficient-receipt');
-  const refundMarked = await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'TORN-REFUND-001' }, host);
-  assert.equal(refundMarked.status, 200);
-  const { rows: [markedRefund] } = await postgres.query(
-    'SELECT refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
+  assert.equal((await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'HOST-CLAIM' }, host)).status, 404);
+  const { rows: [pendingRefund] } = await postgres.query(
+    'SELECT refund_token, refund_verified_at FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
     [insufficientCampaign.id],
   );
-  assert.equal(markedRefund.refund_reference, 'TORN-REFUND-001');
-  assert.ok(markedRefund.refunded_at);
+  refundToken = pendingRefund.refund_token;
+  assert.match(refundToken, /^RF-[A-F0-9]{20}$/);
+  assert.equal(pendingRefund.refund_verified_at, null);
+  const handler = server.listeners('request')[0];
+  const verification = await handler.processRefundVerifications();
+  assert.equal(verification.verified, 1);
+  const { rows: [verifiedRefund] } = await postgres.query(
+    'SELECT refund_verified_at, refund_received_log_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
+    [insufficientCampaign.id],
+  );
+  assert.ok(verifiedRefund.refund_verified_at);
+  assert.equal(verifiedRefund.refund_received_log_id, 'refund-log-verified-1');
   const hostRefundDetails = await (await fetch(base + '/api/draws/' + insufficientCampaign.id, { headers: { cookie: host } })).json();
   const playerRefundDetails = await (await fetch(base + '/api/draws/' + insufficientCampaign.id, { headers: { cookie: player } })).json();
   assert.match(hostRefundDetails.refunds[0].refund_token, /^RF-[A-F0-9]{20}$/);
-  assert.equal(playerRefundDetails.refunds.length, 0);
+  assert.ok(hostRefundDetails.refunds[0].refund_verified_at);
+  assert.equal(playerRefundDetails.refunds.length, 1);
+  assert.ok(playerRefundDetails.refunds[0].refund_verified_at);
+  assert.equal(playerRefundDetails.refunds[0].refund_token, undefined);
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
