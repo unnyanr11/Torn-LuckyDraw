@@ -276,7 +276,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(cancellationDetails.refunds.length, 1);
   assert.equal(cancellationDetails.refunds[0].refund_token, undefined);
   assert.ok(cancellationDetails.campaign.cancelled_at);
-  assert.ok(cancellationDetails.events.some(event => event.event_type === 'campaign_cancelled'));
+  assert.ok(cancellationDetails.activity.some(event => event.event_type === 'campaign_cancelled'));
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
