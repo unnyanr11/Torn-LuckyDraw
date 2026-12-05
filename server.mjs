@@ -321,24 +321,14 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                   reason: eligibility.reason,
                 };
                 if (decision.state === 'counted') {
-                  if (!selected || selected.state !== 'counted') selected = { state: 'counted', reason: decision.reason, entry };
+                  if (!selected || selected.state !== 'counted') selected = { state: 'counted', reason: decision.reason, entry, decision };
                 } else if (!selected || selected.state !== 'counted') {
                   selected = { ...decision, entry };
                 }
               }
               if (selected?.state === 'counted' && !existingEntry) {
                 const saved = await persistVerifiedParticipant(
-                  campaign, viewer, selected.entry, {
-                    quantity: classifyReceivedTransfer({
-                      campaign,
-                      receipt: { sender: selected.entry.sender, timestamp: selected.entry.timestamp, kind: selected.entry.kind, assets: selected.entry.assets },
-                      entryItemId: campaign.entry_item_id, enrolled: true,
-                      level: eligibility.level ?? null, factionId: eligibility.factionId ?? null,
-                      pausedAtReceipt: pauseWindows.some(window =>
-                        selected.entry.timestamp * 1000 >= Number(window.paused_at) &&
-                        (window.resumed_at == null || selected.entry.timestamp * 1000 < Number(window.resumed_at))),
-                    }).quantity,
-                  }, eligibility, now,
+                  campaign, viewer, selected.entry, selected.decision, eligibility, now,
                 );
                 if (!saved.saved) selected = { state: 'pending', reason: saved.reason, entry: selected.entry };
               }
