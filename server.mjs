@@ -119,7 +119,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     if (!credentialSecret) return { checked: 0, verified: 0, waiting: 0 };
     const { rows: tasks } = await db.query(`
       SELECT r.campaign_id, r.log_id, r.sender_player_id, r.kind, r.assets,
-             r.refund_token, c.creator_id, a.encrypted_key
+             r.refund_token, r.refund_queued_at, c.creator_id, a.encrypted_key
         FROM torn_lucky_draw.refund_tasks r
         JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
         LEFT JOIN torn_lucky_draw.api_credentials a ON a.player_id = r.sender_player_id
@@ -139,13 +139,14 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       try {
         const key = decryptTornKey(task.encrypted_key, credentialSecret);
         const types = receivedLogTypeIds(await torn('/torn/logtypes', key));
-        let parameters = { from: String(Math.max(0, Math.floor(now / 1000) - 90 * 86400)), to: String(Math.floor(now / 1000)), limit: '100', log: types };
+        let parameters = { from: String(Math.max(0, Math.floor(Number(task.refund_queued_at ?? now - 90 * 86400000) / 1000) - 300)), to: String(Math.floor(now / 1000)), limit: '100', log: types };
         let match = null;
         for (let page = 0; page < 10; page++) {
           const payload = await torn('/user/log?' + new URLSearchParams(parameters).toString(), key);
           const events = refundReceivedLogs(payload, task.refund_token);
           match = events.find(event => Number(event.sender) === Number(task.creator_id) &&
-            event.kind === task.kind && sameAssets(event.assets, task.assets)) ?? null;
+            event.kind === task.kind && event.timestamp * 1000 >= Number(task.refund_queued_at ?? 0) - 300000 &&
+            sameAssets(event.assets, task.assets)) ?? null;
           if (match) break;
           const next = nextReceivedLogParameters(payload, parameters);
           if (next === null) break;
