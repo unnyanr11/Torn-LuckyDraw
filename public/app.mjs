@@ -338,11 +338,11 @@ async function showCampaignDetails(draw, trigger) {
       instructions.className = 'detail-bullet-list';
       instructions.append(element('li', `Send ${campaign.quantity_per_ticket} ${campaign.entry_item} to the campaign host.`));
       instructions.append(element('li', 'Paste the code above into the Torn transfer message field.'));
-      instructions.append(element('li', 'Use the same Torn account that enrolled in this campaign.'));
+      instructions.append(element('li', 'Send the transfer from the Torn account you use to sign in here.'));
       tokenSection.append(instructions);
     } else if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost && !data.enrolled) {
       const tokenNotice = detailSection(root, 'Entry message code');
-      tokenNotice.append(element('p', 'Enroll in this campaign first. Your unique transfer message code will appear here immediately after enrollment.'));
+      tokenNotice.append(element('p', 'Sign in with your Torn account to view the campaign transfer code.'));
     }
     if (data.activity?.length) {
       const activitySection = detailSection(root, 'Campaign activity');
@@ -397,8 +397,8 @@ async function showCampaignDetails(draw, trigger) {
         statusRow.className = 'enrollment-status-row';
         statusRow.append(statusBadge);
         statusRow.append(element('p', detected
-          ? 'A matching Torn transfer has been detected for your account.'
-          : 'Your participation will be detected automatically after you send the required item with the campaign code and the host syncs transfers.'));
+          ? 'A matching transfer was found in the host's Torn logs and passed the campaign rules.'
+          : 'We'll check the host's Torn logs directly when you open or refresh this campaign.'));
         enrollment.append(statusRow);
       }
     }
@@ -408,15 +408,6 @@ async function showCampaignDetails(draw, trigger) {
       pause.className = 'secondary';
       pause.onclick = () => act(pause, async () => {
         await request('/api/draws/' + encodeURIComponent(draw.id) + (campaign.paused_at != null ? '/resume' : '/pause'), {});
-        await showCampaignDetails(draw, trigger);
-        await refresh();
-      });
-      const sync = element('button', 'Sync received transfers');
-      sync.disabled = campaign.paused_at != null;
-      sync.className = 'secondary';
-      sync.onclick = () => act(sync, async () => {
-        const result = await request('/api/draws/' + draw.id + '/sync', {});
-        status(`Sync checked ${result.matched ?? 0} matching transfers: ${result.counted ?? 0} counted, ${result.refunds ?? 0} flagged for refund, ${result.waiting ?? 0} awaiting eligibility.`);
         await showCampaignDetails(draw, trigger);
         await refresh();
       });
@@ -431,7 +422,7 @@ async function showCampaignDetails(draw, trigger) {
           await refresh();
         });
       };
-      actions.append(pause, sync, cancel);
+      actions.append(pause, cancel);
     }
     if (data.submissions?.length) {
       const submissions = detailSection(root, data.isHost ? 'Verified entries' : 'Your entries');
