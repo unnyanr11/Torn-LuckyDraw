@@ -151,7 +151,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     { id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
       data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } },
     { id: 'receipt-duplicate-1', timestamp: Math.floor(Date.now() / 1000) + 1, details: { title: 'Item receive' },
-      data: { sender: 2, items: [{ id: 206, qty: 20 }], message: 'Second transfer ' + transferToken } },
+      data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Second transfer ' + transferToken } },
   ];
   const duplicateRefresh = await fetch(base + '/api/draws/' + transferCampaign.id + '?refresh=1', { headers: { cookie: player } }).then(response => response.json());
   assert.equal(duplicateRefresh.participation.state, 'successful');
@@ -164,7 +164,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(duplicateTask.kind, 'item');
   const duplicateAssets = typeof duplicateTask.assets === 'string' ? JSON.parse(duplicateTask.assets) : duplicateTask.assets;
   assert.equal(duplicateAssets[0].item_id, 206);
-  assert.equal(duplicateAssets[0].quantity, 20);
+  assert.equal(duplicateAssets[0].quantity, 10);
   const duplicateRefreshAgain = await fetch(base + '/api/draws/' + transferCampaign.id + '?refresh=1', { headers: { cookie: player } }).then(response => response.json());
   assert.equal(duplicateRefreshAgain.participation.state, 'successful');
   const { rows: [duplicateCount] } = await postgres.query(
