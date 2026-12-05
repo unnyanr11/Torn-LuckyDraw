@@ -436,7 +436,32 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
       instructions.append(element('li', 'Paste the code above into the Torn transfer message field.'));
       instructions.append(element('li', 'Send the transfer from the Torn account you use to sign in here.'));
       tokenSection.append(instructions);
-    } else if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost && !data.enrolled) {
+    }
+    if (data.isHost && data.refundToken) {
+      const refundSection = detailSection(root, 'Refund confirmation code',
+        'Share this code with the participant as part of the refund instructions. Include it in the Torn transfer message so the recipient can verify the refund automatically.');
+      const refundCode = element('code', data.refundToken);
+      refundCode.className = 'campaign-entry-token';
+      const refundRow = element('div', '');
+      refundRow.className = 'campaign-entry-token-row';
+      refundRow.append(refundCode);
+      const copyRefund = element('button', 'Copy refund code');
+      copyRefund.className = 'secondary';
+      copyRefund.type = 'button';
+      copyRefund.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(data.refundToken);
+          copyRefund.textContent = 'Copied!';
+        } catch {
+          refundCode.classList.add('campaign-entry-token-selectable');
+          status('Select and copy the refund code shown above.');
+        }
+      };
+      refundRow.append(copyRefund);
+      refundSection.append(refundRow);
+      refundSection.append(element('p', 'The recipient must confirm the refund from their own Torn received-transfer logs. A host-side declaration alone does not complete it.'));
+    }
+    if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost && !data.enrolled) {
       const tokenNotice = detailSection(root, 'Entry message code');
       tokenNotice.append(element('p', 'Sign in with your Torn account to view the campaign transfer code.'));
     }
@@ -454,6 +479,7 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
         draw_finalized: 'Winner selection completed',
         winner_prize_sent: 'Prize payment recorded',
         winner_prize_received: 'Winner confirmed prize receipt',
+        refund_verified: 'Participant confirmed refund received',
       };
       for (const event of data.activity) {
         const item = element('li', '');
@@ -570,18 +596,16 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
         const item = detailItem(refunds,
           `${data.isHost || data.isAdmin ? 'Player ' + refund.sender_player_id : 'Your transfer'} · ${refund.kind} · ${refund.refunded_at ? 'Refund recorded' : 'Refund required'}`,
           `${refund.reason} · ${JSON.stringify(refund.assets)} · ${refund.refund_reference ?? ''}`);
-        if ((data.isHost || data.isAdmin) && refund.refunded_at == null) {
-          const mark = element('button', 'Mark refund sent');
-          mark.className = 'secondary';
-          mark.onclick = () => {
-            const reference = window.prompt('Enter the Torn refund transfer reference:');
-            if (reference === null) return;
-            void act(mark, async () => {
-              await request('/api/draws/' + draw.id + '/refunds/' + encodeURIComponent(refund.log_id) + '/mark', { reference });
-              await showCampaignDetails(draw, trigger);
-            });
-          };
-          item.append(mark);
+        if (!data.isHost && !data.isAdmin && refund.refunded_at == null) {
+          const verifyRefund = element('button', 'Verify refund');
+          verifyRefund.className = 'secondary';
+          verifyRefund.onclick = () => act(verifyRefund, async () => {
+            const result = await request('/api/draws/' + draw.id + '/refunds/' + encodeURIComponent(refund.log_id) + '/verify', {});
+            if (result.verified) status('Refund confirmed from your Torn received-transfer logs.');
+            else status(result.message || 'No matching refund was found yet.');
+            await showCampaignDetails(draw, trigger);
+          });
+          item.append(verifyRefund);
         }
       }
     }
