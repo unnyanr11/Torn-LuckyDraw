@@ -39,6 +39,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/016_host_feedback_and_disputes.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/017_host_dispute_moderation_audit.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/018_host_dispute_investigation_timeline.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/019_private_dispute_evidence_storage.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -50,8 +51,29 @@ test('free entries are durable across sessions and the scheduled result is publi
   let refundToken;
   let prizeToken;
   process.env.LUCKY_DRAW_ADMIN_IDS = '9';
+  const storedEvidence = new Map();
+  const storageFetch = async (url, options = {}) => {
+    const pathname = new URL(url).pathname;
+    const prefix = '/storage/v1/object/private-dispute-evidence/';
+    const objectPath = pathname.startsWith(prefix) ? pathname.slice(prefix.length).split('/').map(decodeURIComponent).join('/') : '';
+    if (!objectPath) return new Response('{}', { status: 404 });
+    if (options.method === 'POST') {
+      storedEvidence.set(objectPath, Buffer.from(options.body));
+      return new Response('{}', { status: 200 });
+    }
+    if (options.method === 'DELETE') {
+      storedEvidence.delete(objectPath);
+      return new Response('{}', { status: 200 });
+    }
+    if (options.method === 'GET' || !options.method) {
+      const bytes = storedEvidence.get(objectPath);
+      return bytes ? new Response(bytes, { status: 200 }) : new Response('{}', { status: 404 });
+    }
+    return new Response('{}', { status: 405 });
+  };
   const server = createApp({
     database, origin, credentialSecret: 'a'.repeat(64),
+    storageBaseUrl: 'https://storage.test', storageSecretKey: 'test-secret', storageFetch,
     verify: async key => ({ id: Number(key.slice(-1)), name: 'Player ' + Number(key.slice(-1)) }),
     torn: async (path, key) => {
       if (path === '/torn/items') return { items: [{ id: 206, name: 'Xanax' }] };
@@ -410,6 +432,36 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(activityData.activity[1].note, 'Checked the transaction log and campaign terms.');
   assert.equal(activityData.activity[2].evidence_url, 'https://evidence.example/proof/123');
   assert.ok(activityData.activity.every(event => Number(event.actor_id) === 9));
+  const filePath = adminDisputesPath + '/' + disputeRows[0].id + '/files';
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3]);
+  assert.equal((await fetch(base + filePath, {
+    method: 'POST', headers: { cookie: player, 'content-type': 'image/png', 'x-evidence-label': 'Private receipt' }, body: pngBytes,
+  })).status, 403);
+  assert.equal((await fetch(base + filePath, {
+    method: 'POST', headers: { cookie: admin, 'content-type': 'image/gif', 'x-evidence-label': 'Bad type' }, body: pngBytes,
+  })).status, 415);
+  assert.equal((await fetch(base + filePath, {
+    method: 'POST', headers: { cookie: admin, 'content-type': 'image/png', 'x-evidence-label': 'Fake PNG' }, body: Buffer.from('not an image'),
+  })).status, 400);
+  const uploaded = await fetch(base + filePath, {
+    method: 'POST', headers: { cookie: admin, 'content-type': 'image/png', 'x-evidence-label': 'Private receipt' }, body: pngBytes,
+  });
+  assert.equal(uploaded.status, 201);
+  const uploadResult = await uploaded.json();
+  assert.equal(uploadResult.activity.evidence_label, 'Private receipt');
+  assert.equal(uploadResult.activity.evidence_mime_type, 'image/png');
+  assert.equal(Number(uploadResult.activity.evidence_size_bytes), pngBytes.length);
+  const downloadPath = filePath + '/' + uploadResult.activity.id + '/download';
+  assert.equal((await fetch(base + downloadPath, { headers: { cookie: player } })).status, 403);
+  const downloaded = await fetch(base + downloadPath, { headers: { cookie: admin } });
+  assert.equal(downloaded.status, 200);
+  assert.equal(downloaded.headers.get('content-type'), 'image/png');
+  assert.equal(downloaded.headers.get('content-disposition'), 'attachment; filename="evidence-' + uploadResult.activity.id + '.png"');
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), pngBytes);
+  const timelineAfterUpload = await (await fetch(base + activityPath, { headers: { cookie: admin } })).json();
+  const uploadedEvent = timelineAfterUpload.activity.find(event => String(event.id) === String(uploadResult.activity.id));
+  assert.equal(uploadedEvent.has_file, true);
+  assert.equal(Number(uploadedEvent.evidence_size_bytes), pngBytes.length);
   const profileAfterReview = await (await fetch(base + '/api/hosts/1')).json();
   assert.equal(profileAfterReview.stats.confirmedDisputes, 1);
 });
