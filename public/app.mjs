@@ -14,13 +14,15 @@ const viewStateKey = 'lucky-draw-view:' + location.pathname + location.search;
 const firstVisitPromptKey = 'lucky-draw-auth-prompt-seen';
 let savedViewState = {};
 try { savedViewState = JSON.parse(sessionStorage.getItem(viewStateKey) || '{}'); } catch {}
-let filter = ['all', 'open', 'closed'].includes(savedViewState.filter) ? savedViewState.filter : 'all';
+let filter = ['all', 'open', 'closed', 'saved'].includes(savedViewState.filter) ? savedViewState.filter : 'all';
+let searchTerm = typeof savedViewState.searchTerm === 'string' ? savedViewState.searchTerm : '';
+let sortMode = ['recommended', 'progress', 'closing', 'title'].includes(savedViewState.sortMode) ? savedViewState.sortMode : 'recommended';
 let restoreScrollAfterFirstRender = Number.isFinite(savedViewState.scrollY);
 const filters = [...document.querySelectorAll('[data-filter]')];
 
 function saveViewState() {
   try {
-    sessionStorage.setItem(viewStateKey, JSON.stringify({ filter, scrollY: window.scrollY }));
+    sessionStorage.setItem(viewStateKey, JSON.stringify({ filter, searchTerm, sortMode, scrollY: window.scrollY }));
   } catch {}
 }
 window.addEventListener('pagehide', saveViewState);
@@ -149,6 +151,22 @@ function card(draw, viewer) {
   const badge = element('span', state);
   badge.className = 'campaign-state-badge state-' + state.toLowerCase().replaceAll(' ', '-');
   node.append(badge);
+
+  const summary = element('div', '');
+  summary.className = 'draw-card-summary';
+  if (draw.entry_mode === 'transfer') {
+    summary.append(element('span', `Entry: ${draw.quantity_per_ticket} ${draw.entry_item}`));
+    const firstPrize = Array.isArray(draw.prizes) ? draw.prizes[0] : null;
+    if (firstPrize) summary.append(element('span', draw.prize_mode === 'pool'
+      ? `Prize: ${firstPrize.percentage}% of pool`
+      : `Prize: ${firstPrize.quantity} × ${firstPrize.item}`));
+  } else {
+    summary.append(element('span', 'Free entry'));
+    const firstPrize = Array.isArray(draw.prizes) ? draw.prizes[0] : null;
+    if (firstPrize) summary.append(element('span', `Prize: ${firstPrize.quantity} × ${firstPrize.item}`));
+  }
+  if (draw.closes_at) summary.append(element('span', `Closes ${displayDate(draw.closes_at)}`));
+  if (summary.childElementCount) node.append(summary);
 
   if (draw.entry_mode === 'transfer') {
     const total = Number(draw.verified_entries || 0);
@@ -559,6 +577,15 @@ async function refresh() {
   $('open-create').hidden = !viewer;
   $('open-notifications').hidden = !viewer;
   $('player').textContent = viewer ? viewer.name + ' [' + viewer.id + ']' : '';
+  $('campaign-sort').value = sortMode;
+  const savedFilter = filters.find(button => button.dataset.filter === 'saved');
+  if (savedFilter) {
+    savedFilter.hidden = !viewer;
+    if (!viewer && filter === 'saved') {
+      filter = 'all';
+      filters.forEach(option => option.setAttribute('aria-pressed', String(option.dataset.filter === filter)));
+    }
+  }
   currentViewer = viewer;
   if (viewer) loadNotifications(false).catch(() => {});
   if (viewer && $('signin-dialog')?.open) $('signin-dialog').close();
@@ -595,17 +622,54 @@ async function refresh() {
 function renderDraws() {
   if (!currentCampaigns) return;
   const now = Date.now();
+  const normalizedSearch = searchTerm.trim().toLocaleLowerCase();
   const ordered = currentCampaigns.filter(draw => {
-    const open = !draw.cancelled_at && draw.drawn_at === null && (draw.entry_mode === 'transfer' ? draw.closes_at === null || draw.closes_at > now : draw.closes_at > now);
-    return filter === 'all' || (filter === 'open' ? open : !open);
-  }).sort((a, b) => Number(b.id === invitation) - Number(a.id === invitation));
+    const open = !draw.cancelled_at && draw.drawn_at === null &&
+      (draw.entry_mode === 'transfer' ? draw.closes_at === null || Number(draw.closes_at) > now : Number(draw.closes_at) > now);
+    const matchesFilter = filter === 'all' || (filter === 'open' ? open : filter === 'closed' ? !open : Boolean(draw.is_favorite));
+    const searchable = [draw.title, draw.description, draw.creator_name, draw.creator_id, draw.entry_item]
+      .filter(value => value != null).join(' ').toLocaleLowerCase();
+    return matchesFilter && (!normalizedSearch || searchable.includes(normalizedSearch));
+  }).sort((a, b) => {
+    const invited = Number(b.id === invitation) - Number(a.id === invitation);
+    if (invited) return invited;
+    if (sortMode === 'title') return String(a.title).localeCompare(String(b.title));
+    if (sortMode === 'progress') {
+      const progressA = a.entry_mode === 'transfer' ? Number(a.verified_entries || 0) / Math.max(1, Number(a.minimum_entries || 1)) : 0;
+      const progressB = b.entry_mode === 'transfer' ? Number(b.verified_entries || 0) / Math.max(1, Number(b.minimum_entries || 1)) : 0;
+      return progressB - progressA;
+    }
+    if (sortMode === 'closing') {
+      const closeA = a.closes_at == null ? Number.POSITIVE_INFINITY : Number(a.closes_at);
+      const closeB = b.closes_at == null ? Number.POSITIVE_INFINITY : Number(b.closes_at);
+      return closeA - closeB;
+    }
+    const openA = !a.cancelled_at && a.drawn_at == null;
+    const openB = !b.cancelled_at && b.drawn_at == null;
+    return Number(openB) - Number(openA) ||
+      Number(b.verified_entries || 0) - Number(a.verified_entries || 0);
+  });
   const cards = ordered.map(draw => card(draw, currentViewer));
-  const empty = element('p', filter === 'all' ? 'No draws yet.' : 'No ' + filter + ' draws.');
+  const empty = element('p', normalizedSearch ? 'No campaigns match your search.' :
+    filter === 'saved' ? 'You have not saved any campaigns yet.' :
+      filter === 'all' ? 'No draws yet.' : 'No ' + filter + ' draws.');
   empty.className = 'empty';
   $('draws').replaceChildren(...(cards.length ? cards : [empty]));
   enter(cards.slice(0, 10));
 }
 
+$('campaign-search').value = searchTerm;
+$('campaign-search').addEventListener('input', event => {
+  searchTerm = event.currentTarget.value;
+  saveViewState();
+  renderDraws();
+});
+$('campaign-sort').value = sortMode;
+$('campaign-sort').addEventListener('change', event => {
+  sortMode = event.currentTarget.value;
+  saveViewState();
+  renderDraws();
+});
 filters.forEach(button => button.addEventListener('click', () => {
   if (filter === button.dataset.filter) return;
   filter = button.dataset.filter;
