@@ -222,7 +222,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     'SELECT id, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1', [insufficientCampaign.id],
   );
   assert.equal(retainedCampaign.id, insufficientCampaign.id);
-  assert.equal(retainedCampaign.cancelled_at, null);
+  assert.ok(retainedCampaign.cancelled_at);
   const handlerForRefunds = server.listeners('request')[0];
   const verification = await handlerForRefunds.processRefundVerifications();
   assert.equal(verification.verified, 1);
