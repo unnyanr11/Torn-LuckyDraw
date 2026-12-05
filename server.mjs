@@ -878,6 +878,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const revealed = campaign.entry_mode !== 'transfer' || (campaign.reveal_at != null && Number(campaign.reveal_at) <= now);
         const publicCampaign = { ...campaign };
         delete publicCampaign.entry_token;
+        delete publicCampaign.mediator_prize_token;
         if (!revealed) {
           delete publicCampaign.winner_seed;
           publicCampaign.winner_id = null;
@@ -888,7 +889,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           [campaign.id, viewer.id],
         )).rows[0]);
         const activity = await db.query(
-          isHost
+          isHost || isAdmin
             ? 'SELECT event_type, visibility, payload, created_at FROM torn_lucky_draw.campaign_events WHERE campaign_id = $1 AND visibility IN (\'public\', \'host\') ORDER BY created_at DESC, id DESC LIMIT 100'
             : 'SELECT event_type, visibility, payload, created_at FROM torn_lucky_draw.campaign_events WHERE campaign_id = $1 AND visibility = \'public\' ORDER BY created_at DESC, id DESC LIMIT 50',
           [campaign.id],
@@ -903,36 +904,41 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           : { rows: [] };
         const receipts = viewer
           ? await db.query(
-            isHost
+            isHost || isAdmin
               ? 'SELECT log_id, sender_player_id, received_at, kind, assets, message, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 ORDER BY received_at DESC, log_id'
               : 'SELECT log_id, sender_player_id, received_at, kind, assets, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY received_at DESC, log_id LIMIT 100',
-            isHost ? [campaign.id] : [campaign.id, viewer.id],
+            isHost || isAdmin ? [campaign.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
         const refunds = viewer
           ? await db.query(
-            isHost
-              ? 'SELECT log_id, sender_player_id, kind, assets, reason, refund_token, refund_queued_at, refund_reminder_sent_at, refund_escalated_at, refund_verified_at, refund_received_log_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id'
+            isHost || isAdmin
+              ? 'SELECT log_id, sender_player_id, kind, assets, reason, refund_from_player_id, CASE WHEN $2 OR coalesce(refund_from_player_id, $3) = $4 THEN refund_token ELSE NULL END AS refund_token, refund_queued_at, refund_reminder_sent_at, refund_escalated_at, refund_verified_at, refund_received_log_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id'
               : 'SELECT log_id, sender_player_id, kind, assets, reason, refund_queued_at, refund_verified_at FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY log_id',
-            isHost ? [campaign.id] : [campaign.id, viewer.id],
+            isHost || isAdmin ? [campaign.id, isAdmin, campaign.creator_id, viewer.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
         const adminOverrideWindow = isAdmin && campaign.reveal_at != null && now >= Number(campaign.reveal_at) - 86400000 && now < Number(campaign.reveal_at);
         const winners = revealed || adminOverrideWindow
           ? await db.query(
-            isHost
-              ? 'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, prize_token, prize_verified_at, prize_received_log_id FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank'
+            isHost || isAdmin
+              ? 'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, CASE WHEN $2 OR lower(prize_item) = \'cash\' THEN prize_token ELSE NULL END AS prize_token, prize_verified_at, prize_received_log_id FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank'
               : 'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, prize_verified_at FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank',
-            [campaign.id],
+            isHost || isAdmin ? [campaign.id, isAdmin] : [campaign.id],
           )
           : { rows: [] };
-        const sync = isHost
-          ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
+        const sync = isHost || isAdmin
+          ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error, owner_player_id FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
           : null;
+        const mediatorDeposits = isAdmin
+          ? (await db.query('SELECT log_id, sender_player_id, received_at, assets, message FROM torn_lucky_draw.mediator_deposits WHERE campaign_id = $1 ORDER BY received_at DESC, log_id', [campaign.id])).rows
+          : [];
         return send(200, {
           campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(participation),
           canReviewHost, hostFeedbackSubmitted, hostDisputeSubmitted,
           entryToken: viewer || isHost ? campaign.entry_token : null,
+          mediatorPrizeToken: isHost || isAdmin ? campaign.mediator_prize_token : null,
+          mediatorDeposits,
           isFavorite, activity: activity.rows,
           submissions: submissions.rows, receipts: receipts.rows,
           refunds: refunds.rows, winners: winners.rows, sync, hostRefundHistory: recentRefunds.rows,
