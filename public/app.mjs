@@ -210,10 +210,42 @@ async function loadAdminMediator() {
     }
     const inventoryTransactions = Array.isArray(data.inventoryTransactions) ? data.inventoryTransactions : [];
     root.append(element('h3', 'Inventory transaction history'),
-      element('p', 'Latest 500 recorded item movements. Transaction IDs are shown only when a Torn log confirms the transfer.'));
+      element('p', 'Latest 500 recorded item movements. Filter and export this administrator-only audit view. Transaction IDs appear only when a Torn log confirms the transfer.'));
     if (!inventoryTransactions.length) {
       root.append(element('p', 'No item movements have been recorded yet.'));
     } else {
+      const movementLabels = {
+        received_entry: 'Entry received',
+        received_prize_deposit: 'Prize deposit received',
+        reserved_for_winner: 'Prize reserved',
+        refund_awaiting_verification: 'Refund awaiting verification',
+        refund_verified: 'Refund verified',
+        prize_delivered: 'Prize delivered',
+      };
+      const historyTools = element('div', '');
+      historyTools.className = 'mediator-history-tools';
+      const search = element('input', '');
+      search.type = 'search';
+      search.placeholder = 'Search item, campaign, player or transaction ID';
+      search.setAttribute('aria-label', 'Search inventory transactions');
+      const movementFilter = element('select', '');
+      movementFilter.setAttribute('aria-label', 'Filter movement type');
+      const allMovements = element('option', 'All movement types');
+      allMovements.value = 'all';
+      movementFilter.append(allMovements);
+      for (const [value, label] of Object.entries(movementLabels)) {
+        const option = element('option', label);
+        option.value = value;
+        movementFilter.append(option);
+      }
+      const exportButton = element('button', 'Export filtered CSV');
+      exportButton.type = 'button';
+      exportButton.className = 'secondary';
+      historyTools.append(search, movementFilter, exportButton);
+      root.append(historyTools);
+      const historySummary = element('p', '');
+      historySummary.className = 'mediator-history-summary';
+      historySummary.setAttribute('aria-live', 'polite');
       const historyWrap = element('div', '');
       historyWrap.className = 'mediator-history-wrap';
       const historyTable = element('table', '');
@@ -226,41 +258,100 @@ async function loadAdminMediator() {
       head.append(headerRow);
       historyTable.append(head);
       const body = element('tbody', '');
-      const movementLabels = {
-        received_entry: 'Entry received',
-        received_prize_deposit: 'Prize deposit received',
-        reserved_for_winner: 'Prize reserved',
-        refund_awaiting_verification: 'Refund awaiting verification',
-        refund_verified: 'Refund verified',
-        prize_delivered: 'Prize delivered',
-      };
-      for (const movement of inventoryTransactions) {
-        const row = element('tr', '');
-        const date = movement.occurred_at ? displayDate(movement.occurred_at) : '—';
-        const transaction = movement.transaction_id || 'Not verified yet';
-        const cells = [
-          date,
-          movementLabels[movement.movement_type] || movement.movement_type,
-          (Number(movement.quantity || 0)).toLocaleString() + ' × ' + movement.item_name + ' (#' + movement.item_id + ')',
-          movement.campaign_title || movement.campaign_id,
-          movement.counterparty_name || ('Torn #' + movement.counterparty_player_id),
-          transaction,
-          movement.status || '—',
-        ];
-        for (let i = 0; i < cells.length; i++) {
-          const cell = element('td', cells[i]);
-          if (i === 5) cell.className = 'mediator-history-transaction-id';
-          row.append(cell);
-        }
-        if (movement.source_transaction_id && movement.source_transaction_id !== movement.transaction_id) {
-          const source = element('small', 'Source log: ' + movement.source_transaction_id);
-          row.children?.[5]?.append(source);
-        }
-        body.append(row);
-      }
       historyTable.append(body);
       historyWrap.append(historyTable);
-      root.append(historyWrap);
+      const pagination = element('div', '');
+      pagination.className = 'mediator-history-pagination';
+      const previousPage = element('button', 'Previous');
+      previousPage.type = 'button';
+      previousPage.className = 'secondary';
+      const pageLabel = element('span', '');
+      const nextPage = element('button', 'Next');
+      nextPage.type = 'button';
+      nextPage.className = 'secondary';
+      pagination.append(previousPage, pageLabel, nextPage);
+      root.append(historySummary, historyWrap, pagination);
+      const pageSize = 50;
+      let page = 0;
+      const filteredRows = () => {
+        const query = search.value.trim().toLowerCase();
+        return inventoryTransactions.filter(movement => {
+          if (movementFilter.value !== 'all' && movement.movement_type !== movementFilter.value) return false;
+          if (!query) return true;
+          return [
+            movement.item_name, movement.item_id, movement.campaign_title, movement.campaign_id,
+            movement.counterparty_name, movement.counterparty_player_id, movement.transaction_id,
+            movement.source_transaction_id, movement.status, movement.details,
+            movementLabels[movement.movement_type] || movement.movement_type,
+          ].some(value => String(value ?? '').toLowerCase().includes(query));
+        });
+      };
+      const renderHistoryPage = () => {
+        const filtered = filteredRows();
+        const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+        page = Math.min(page, pageCount - 1);
+        body.replaceChildren();
+        for (const movement of filtered.slice(page * pageSize, (page + 1) * pageSize)) {
+          const row = element('tr', '');
+          const date = movement.occurred_at ? displayDate(movement.occurred_at) : '—';
+          const cells = [
+            date,
+            movementLabels[movement.movement_type] || movement.movement_type,
+            (Number(movement.quantity || 0)).toLocaleString() + ' × ' + movement.item_name + ' (#' + movement.item_id + ')',
+            movement.campaign_title || movement.campaign_id,
+            movement.counterparty_name || ('Torn #' + movement.counterparty_player_id),
+            movement.transaction_id || 'Not verified yet',
+            movement.status || '—',
+          ];
+          for (let i = 0; i < cells.length; i++) {
+            const cell = element('td', cells[i]);
+            if (i === 5) {
+              cell.className = 'mediator-history-transaction-id';
+              if (movement.source_transaction_id && movement.source_transaction_id !== movement.transaction_id) {
+                cell.append(element('small', 'Source log: ' + movement.source_transaction_id));
+              }
+            }
+            row.append(cell);
+          }
+          body.append(row);
+        }
+        historySummary.textContent = 'Showing ' + filtered.length.toLocaleString() + ' of ' + inventoryTransactions.length.toLocaleString() + ' recorded movements.';
+        pageLabel.textContent = 'Page ' + (page + 1) + ' of ' + pageCount;
+        previousPage.disabled = page === 0;
+        nextPage.disabled = page >= pageCount - 1;
+        exportButton.disabled = filtered.length === 0;
+      };
+      search.addEventListener('input', () => { page = 0; renderHistoryPage(); });
+      movementFilter.addEventListener('change', () => { page = 0; renderHistoryPage(); });
+      previousPage.addEventListener('click', () => { page = Math.max(0, page - 1); renderHistoryPage(); });
+      nextPage.addEventListener('click', () => { page++; renderHistoryPage(); });
+      exportButton.addEventListener('click', () => {
+        const columns = ['Date', 'Movement', 'Item', 'Item ID', 'Quantity', 'Campaign', 'Campaign ID',
+          'Other player', 'Other player ID', 'Torn transaction ID', 'Source transaction ID', 'Status', 'Details'];
+        const csvCell = value => {
+          let text = String(value ?? '');
+          if (/^[=+@\\-\\t\\r]/.test(text)) text = "'" + text;
+          return '"' + text.replace(/"/g, '""') + '"';
+        };
+        const lines = [columns.map(csvCell).join(',')];
+        for (const movement of filteredRows()) {
+          lines.push([
+            movement.occurred_at ? new Date(Number(movement.occurred_at)).toISOString() : '',
+            movementLabels[movement.movement_type] || movement.movement_type,
+            movement.item_name, movement.item_id, movement.quantity, movement.campaign_title,
+            movement.campaign_id, movement.counterparty_name, movement.counterparty_player_id,
+            movement.transaction_id, movement.source_transaction_id, movement.status, movement.details,
+          ].map(csvCell).join(','));
+        }
+        const blob = new Blob(['\\uFEFF' + lines.join('\\r\\n')], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = element('a', '');
+        link.href = url;
+        link.download = 'mediator-inventory-transactions.csv';
+        link.click();
+        URL.revokeObjectURL(url);
+      });
+      renderHistoryPage();
     }
     const poolAllocations = Array.isArray(data.poolAllocations) ? data.poolAllocations : [];
     if (poolAllocations.length) {
