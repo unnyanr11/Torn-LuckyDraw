@@ -977,37 +977,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { refunded: true, verified: true });
       }
 
-      const refundMatch = /^\/api\/draws\/([a-f0-9-]{36})\/refunds\/([A-Za-z0-9._~-]{1,200})\/mark$/.exec(pathname);
-      if (refundMatch) {
-        const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
-        if (reference.length < 3 || reference.length > 200) throw new RequestError(400, 'Enter a valid Torn refund transfer reference.');
-        await db.transaction(async tx => {
-          const { rows: [campaign] } = await tx.query(
-            'SELECT creator_id, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
-            [refundMatch[1]],
-          );
-          if (!campaign) throw new RequestError(404, 'Campaign not found.');
-          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can record refunds.');
-          const { rows: [task] } = await tx.query(
-            'UPDATE torn_lucky_draw.refund_tasks SET refunded_at = $3, refund_reference = $4 WHERE campaign_id = $1 AND log_id = $2 AND refunded_at IS NULL RETURNING *',
-            [refundMatch[1], refundMatch[2], now, reference],
-          );
-          if (!task) throw new RequestError(404, 'Refund task is missing or already marked complete.');
-          await tx.query(
-            'INSERT INTO torn_lucky_draw.refund_events (campaign_id, log_id, assets, transfer_reference, created_at) VALUES ($1, $2, $3, $4, $5)',
-            [refundMatch[1], refundMatch[2], JSON.stringify(task.assets), reference, now],
-          );
-          if (refundMatch[2].startsWith('submission-')) {
-            const submissionId = refundMatch[2].slice('submission-'.length);
-            await tx.query(
-              'UPDATE torn_lucky_draw.submissions SET refunded_at = $3, refund_reference = $4 WHERE campaign_id = $1 AND id = $2 AND refunded_at IS NULL',
-              [refundMatch[1], submissionId, now, reference],
-            );
-          }
-        });
-        return send(200, { refunded: true });
-      }
-
       const cancelMatch = /^\/api\/draws\/([a-f0-9-]{36})\/cancel$/.exec(pathname);
       if (cancelMatch) {
         const note = typeof body.note === 'string' ? body.note.trim() : '';
