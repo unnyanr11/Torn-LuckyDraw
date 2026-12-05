@@ -828,7 +828,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                 INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
                 VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
               `, [cancelMatch[1], 'submission-' + submission.id, submission.player_id,
-                campaign.entry_item_id == null ? 'money' : 'item', JSON.stringify(assets), cancellationReason]);
+                campaign.entry_item_id == null ? 'cash' : 'item', JSON.stringify(assets), cancellationReason]);
             }
             // Retain compatibility with any unresolved legacy receipts from before direct verification.
             const { rows: receipts } = await tx.query(
