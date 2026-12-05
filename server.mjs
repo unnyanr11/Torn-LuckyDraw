@@ -415,10 +415,73 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       }
 
       const adminDisputesPath = '/api/admin/host-disputes';
-      if ((req.method === 'GET' && (pathname === adminDisputesPath || /^\/api\/admin\/host-disputes\/[0-9a-f-]{36}\/activity$/i.test(pathname))) ||
-          (req.method === 'POST' && /^\/api\/admin\/host-disputes\/[0-9a-f-]{36}\/(?:review|activity)$/i.test(pathname))) {
+      if ((req.method === 'GET' && (pathname === adminDisputesPath || /^\/api\/admin\/host-disputes\/[0-9a-f-]{36}\/activity$/i.test(pathname) || /^\/api\/admin\/host-disputes\/[0-9a-f-]{36}\/files\/\d+\/download$/i.test(pathname))) ||
+          (req.method === 'POST' && /^\/api\/admin\/host-disputes\/[0-9a-f-]{36}\/(?:review|activity|files)$/i.test(pathname))) {
         stage = 'admin_host_disputes';
         if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'Administrator access required.');
+        const fileUploadMatch = /^\/api\/admin\/host-disputes\/([0-9a-f-]{36})\/files$/i.exec(pathname);
+        const fileDownloadMatch = /^\/api\/admin\/host-disputes\/([0-9a-f-]{36})\/files\/(\d+)\/download$/i.exec(pathname);
+        const storageReady = Boolean(storageBaseUrl && storageSecretKey);
+        const storageHeaders = { apikey: storageSecretKey, Authorization: 'Bearer ' + storageSecretKey };
+        const storagePathUrl = path => storageBaseUrl.replace(/\/$/, '') + '/storage/v1/object/' + 'private-dispute-evidence/' + path.split('/').map(encodeURIComponent).join('/');
+        if (fileUploadMatch && req.method === 'POST') {
+          if (!storageReady) throw new RequestError(503, 'Private evidence storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY on the server.');
+          const { rows: [exists] } = await db.query('SELECT id FROM torn_lucky_draw.host_disputes WHERE id = $1', [fileUploadMatch[1]]);
+          if (!exists) throw new RequestError(404, 'Dispute not found.');
+          const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+          if (!Object.hasOwn(evidenceExtension, type)) throw new RequestError(415, 'Upload a PDF, JPEG, PNG or WebP file.');
+          const label = String(req.headers['x-evidence-label'] ?? '').trim();
+          if (!label || label.length > 160) throw new RequestError(400, 'Enter an evidence title of up to 160 characters.');
+          const bytes = await readBinary(req, 8 * 1024 * 1024);
+          if (!evidenceFileType(type, bytes)) throw new RequestError(400, 'The file content does not match its declared file type.');
+          const objectPath = fileUploadMatch[1] + '/' + randomUUID() + '.' + evidenceExtension[type];
+          const uploadResponse = await storageFetch(storagePathUrl(objectPath), {
+            method: 'POST',
+            headers: { ...storageHeaders, 'Content-Type': type, 'Content-Length': String(bytes.length), 'x-upsert': 'false' },
+            body: bytes,
+          });
+          if (!uploadResponse.ok) {
+            await uploadResponse.arrayBuffer().catch(() => {});
+            throw new RequestError(502, 'Private evidence upload failed. Please try again.');
+          }
+          try {
+            const { rows: [entry] } = await db.query(`
+              INSERT INTO torn_lucky_draw.host_dispute_activity
+                (dispute_id, actor_id, event_type, evidence_label, evidence_storage_path, evidence_mime_type, evidence_size_bytes)
+              VALUES ($1, $2, 'evidence_added', $3, $4, $5, $6)
+              RETURNING id, event_type, evidence_label, evidence_mime_type, evidence_size_bytes, created_at
+            `, [fileUploadMatch[1], viewer.id, label, objectPath, type, bytes.length]);
+            return send(201, { activity: entry });
+          } catch (error) {
+            await storageFetch(storagePathUrl(objectPath), { method: 'DELETE', headers: storageHeaders }).catch(() => {});
+            throw error;
+          }
+        }
+        if (fileDownloadMatch && req.method === 'GET') {
+          if (!storageReady) throw new RequestError(503, 'Private evidence storage is not configured.');
+          const { rows: [file] } = await db.query(`
+            SELECT evidence_label, evidence_storage_path, evidence_mime_type
+              FROM torn_lucky_draw.host_dispute_activity
+             WHERE id = $1 AND dispute_id = $2 AND event_type = 'evidence_added'
+          `, [fileDownloadMatch[2], fileDownloadMatch[1]]);
+          if (!file?.evidence_storage_path) throw new RequestError(404, 'Evidence file not found.');
+          const fileResponse = await storageFetch(storagePathUrl(file.evidence_storage_path), { headers: storageHeaders });
+          if (!fileResponse.ok) {
+            await fileResponse.arrayBuffer().catch(() => {});
+            throw new RequestError(fileResponse.status === 404 ? 404 : 502, fileResponse.status === 404 ? 'Evidence file not found.' : 'Could not retrieve evidence file.');
+          }
+          const extension = evidenceExtension[file.evidence_mime_type] ?? 'bin';
+          const fileBytes = Buffer.from(await fileResponse.arrayBuffer());
+          res.writeHead(200, {
+            'Content-Type': file.evidence_mime_type,
+            'Content-Length': String(fileBytes.length),
+            'Content-Disposition': 'attachment; filename="evidence-' + fileDownloadMatch[2] + '.' + extension + '"',
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "sandbox",
+          });
+          return res.end(fileBytes);
+        }
         const activityMatch = /^\/api\/admin\/host-disputes\/([0-9a-f-]{36})\/activity$/i.exec(pathname);
         if (activityMatch && req.method === 'GET') {
           const { rows: [exists] } = await db.query('SELECT id FROM torn_lucky_draw.host_disputes WHERE id = $1', [activityMatch[1]]);
