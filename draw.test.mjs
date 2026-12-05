@@ -41,6 +41,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/018_host_dispute_investigation_timeline.sql', import.meta.url), 'utf8'));
   await postgres.exec('CREATE SCHEMA storage; CREATE TABLE storage.buckets (id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL DEFAULT false, file_size_limit bigint, allowed_mime_types text[]);');
   await postgres.exec(readFileSync(new URL('./database/019_private_dispute_evidence_storage.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/020_central_item_mediator.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/021_mediator_enable_flag.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -82,9 +84,9 @@ test('free entries are durable across sessions and the scheduled result is publi
       if (path.startsWith('/user/log?')) {
         const log = key.endsWith('2') ? [
           ...(refundToken ? [{ id: 'refund-log-verified-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
-            data: { sender: 1, items: [{ id: 206, qty: 10 }], message: 'Refund ' + refundToken } }] : []),
+            data: { sender: 4317919, items: [{ id: 206, qty: 10 }], message: 'Refund ' + refundToken } }] : []),
           ...(prizeToken ? [{ id: 'prize-log-verified-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
-            data: { sender: 1, items: [{ id: 206, qty: 4 }], message: 'Prize ' + prizeToken } }] : []),
+            data: { sender: 4317919, items: [{ id: 206, qty: 4 }], message: 'Prize ' + prizeToken } }] : []),
         ] : [{ id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
           data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } }];
         return { log, _metadata: { links: { next: null } } };
@@ -148,7 +150,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     'SELECT owner_player_id FROM torn_lucky_draw.sync_state WHERE campaign_id = $1',
     [transferCampaign.id],
   );
-  assert.equal(syncRows[0].owner_player_id, 1);
+  assert.equal(syncRows[0].owner_player_id, 4317919);
   const hostDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: host } });
   const hostDetails = await hostDetailsResponse.json();
   assert.equal(hostDetails.entryToken, transferCampaign.entryToken);
@@ -161,8 +163,9 @@ test('free entries are durable across sessions and the scheduled result is publi
   const participantDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
   const participantDetails = await participantDetailsResponse.json();
   assert.equal(participantDetails.entryToken, transferCampaign.entryToken);
-  assert.equal(participantDetails.enrolled, false);
-  const synced = await post('/api/draws/' + transferCampaign.id + '/sync', {}, host);
+  assert.equal(participantDetails.enrolled, true);
+  assert.equal(participantDetails.entryDetected, false);
+  const synced = await post('/api/draws/' + transferCampaign.id + '/sync', {}, unnyanAdmin);
   assert.equal(synced.status, 200);
   const syncResult = await synced.json();
   assert.equal(syncResult.counted, 1);
@@ -213,8 +216,10 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.ok(revealedDetails.winners[0].prize_verified_at);
   assert.equal(revealedDetails.winners[0].prize_token, undefined);
   const hostRevealedDetails = await (await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: host } })).json();
-  assert.match(hostRevealedDetails.winners[0].prize_token, /^PR-[A-F0-9]{20}$/);
-  assert.ok(hostRevealedDetails.winners[0].prize_received_log_id);
+  assert.equal(hostRevealedDetails.winners[0].prize_token, null, 'hosts cannot access mediator item delivery tokens');
+  const adminRevealedDetails = await (await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: unnyanAdmin } })).json();
+  assert.match(adminRevealedDetails.winners[0].prize_token, /^PR-[A-F0-9]{20}$/);
+  assert.ok(adminRevealedDetails.winners[0].prize_received_log_id);
   const insufficientResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Insufficient entry campaign', description: '',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
