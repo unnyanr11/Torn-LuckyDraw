@@ -16,6 +16,7 @@ BEGIN
   USING torn_lucky_draw.campaigns c
   WHERE s.campaign_id = c.id
     AND c.entry_mode = 'transfer'
+    AND c.mediator_enabled IS DISTINCT FROM true
     AND (c.drawn_at IS NOT NULL OR c.cancelled_at IS NOT NULL)
     AND COALESCE(c.cancelled_at, c.closes_at, c.drawn_at)
         < (extract(epoch FROM (clock_timestamp() - interval '1 month')) * 1000)::bigint;
