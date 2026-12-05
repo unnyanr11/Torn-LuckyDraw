@@ -652,3 +652,68 @@ dialog form button { justify-self: start; }
   color: #f5d08b;
   background: #e4b45d12;
 }
+
+
+/* Public landing page: explain the product before asking visitors to sign in. */
+.landing { padding-bottom: 1.5rem; }
+.landing .hero { padding-top: clamp(3.25rem, 8vw, 6rem); padding-bottom: 2.3rem; }
+.landing-kicker {
+  display: inline-flex; align-items: center; gap: .5rem;
+  padding: .38rem .7rem; border: 1px solid #a994ff42; border-radius: 999px;
+  color: #cfc4ff; background: #a994ff0d; font-size: .76rem; font-weight: 700;
+  letter-spacing: .035em;
+}
+.landing .hero h1 { margin-top: 1.2rem; font-size: clamp(3.1rem, 9vw, 6.4rem); }
+.landing .hero h1 span {
+  color: #c9baff;
+  background: linear-gradient(100deg, #d9d0ff 4%, #a9c7ff 75%);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+.landing .hero .landing-lead {
+  max-width: 720px; margin-top: 1.3rem; color: #b8bac8;
+  font-size: clamp(1rem, 2.2vw, 1.18rem); line-height: 1.75;
+}
+.landing-actions { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: 1.6rem; }
+.landing-actions button { min-height: 46px; padding: .65rem 1.05rem; }
+.landing-actions[hidden] { display: none !important; }
+.landing .hero > #open-create { margin-top: 1.6rem; }
+.landing-proofline {
+  display: flex; flex-wrap: wrap; gap: .65rem 1.25rem; margin-top: 1.5rem;
+  color: #b7c9c0; font-size: .78rem;
+}
+.landing-proofline span { display: inline-flex; align-items: center; gap: .35rem; }
+.landing-benefits {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem;
+  margin: .5rem 0 1.15rem;
+}
+.landing-benefit {
+  min-width: 0; padding: 1.1rem; border: 1px solid #ffffff17; border-radius: 14px;
+  background: linear-gradient(145deg, #ffffff09, #ffffff03);
+  box-shadow: inset 0 1px 0 #ffffff0b;
+}
+.benefit-icon {
+  display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: .8rem;
+  border: 1px solid #a994ff45; border-radius: 10px; color: #d2c7ff; background: #a994ff12;
+  font-size: 1.2rem;
+}
+.landing-benefit h2 { margin-bottom: .45rem; font-size: .98rem; }
+.landing-benefit p { color: #aeb1c0; font-size: .82rem; line-height: 1.65; }
+.landing-reliability {
+  padding: .95rem 1.05rem; border-left: 2px solid #8f80d8;
+  border-radius: 0 10px 10px 0; color: #aeb1c0; background: #a994ff09;
+  font-size: .8rem; line-height: 1.7;
+}
+.landing-reliability strong { color: #ded8ff; }
+@media (max-width: 720px) {
+  .landing-benefits { grid-template-columns: 1fr; }
+  .landing-benefit { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: .75rem; }
+  .benefit-icon { grid-row: 1 / 3; margin: 0; }
+  .landing-benefit h2 { align-self: end; }
+  .landing-benefit p { grid-column: 2; }
+}
+@media (max-width: 480px) {
+  .landing .hero { padding-top: 2.8rem; }
+  .landing-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .landing-actions button { padding-inline: .5rem; }
+  .landing-proofline { gap: .5rem .8rem; font-size: .72rem; }
+}
