@@ -7,7 +7,7 @@ const invitation = campaignPageId || drawInvitation(location.href);
 const isCampaignPage = Boolean(campaignPageId);
 const status = message => { $('status').textContent = message; };
 let revision = 0;
-let currentViewer;
+let currentViewer;\nlet currentIsAdmin = false;
 let currentCampaigns;
 let campaignPageOpened = false;
 const viewStateKey = 'lucky-draw-view:' + location.pathname + location.search;
@@ -30,6 +30,55 @@ const campaignDialog = $('campaign-dialog');
 const notificationsDialog = $('notifications-dialog');
 const notificationList = $('notifications-list');
 
+$('open-admin-disputes').addEventListener('click', () => { void loadAdminDisputes(); });
+$('close-admin-disputes').addEventListener('click', () => $('admin-disputes-dialog').close());
+$('admin-dispute-filter').addEventListener('change', () => { void loadAdminDisputes(); });
+async function loadAdminDisputes() {
+  if (!currentIsAdmin) return;
+  const root = $('admin-disputes-list');
+  const statusNode = $('admin-disputes-status');
+  root.replaceChildren(element('p', 'Loading private reports…'));
+  if (!$('admin-disputes-dialog').open) $('admin-disputes-dialog').showModal();
+  try {
+    const filter = $('admin-dispute-filter').value;
+    const data = await request('/api/admin/host-disputes?status=' + encodeURIComponent(filter));
+    root.replaceChildren();
+    if (!data.disputes.length) root.append(element('p', 'No disputes in this view.'));
+    for (const dispute of data.disputes) {
+      const item = element('article', '');
+      item.className = 'admin-dispute-card';
+      item.append(element('h3', dispute.campaign_title),
+        element('p', 'Host: ' + dispute.host_name + ' · Torn #' + dispute.host_id),
+        element('p', 'Reporter: Torn #' + dispute.reporter_id + ' · ' + dispute.category.replaceAll('_', ' ')),
+        element('p', 'Submitted: ' + displayDate(dispute.created_at)),
+        element('p', 'Status: ' + dispute.status.replaceAll('_', ' ')),
+        element('p', dispute.details));
+      const noteLabel = element('label', 'Private moderator note');
+      const note = document.createElement('textarea');
+      note.maxLength = 2000; note.value = dispute.admin_note || '';
+      note.placeholder = 'Internal investigation notes (optional)';
+      noteLabel.append(note); item.append(noteLabel);
+      if (dispute.reviewed_at) item.append(element('small', 'Last reviewed: ' + displayDate(dispute.reviewed_at) + ' · Admin #' + dispute.reviewed_by));
+      const actions = element('div', '');
+      actions.className = 'form-actions';
+      for (const [value, label] of [['under_review', 'Mark under review'], ['substantiated', 'Confirm concern'], ['unsubstantiated', 'Not substantiated']]) {
+        const button = element('button', label);
+        button.type = 'button'; button.className = value === 'substantiated' ? 'primary' : 'secondary';
+        button.onclick = () => act(button, async () => {
+          await request('/api/admin/host-disputes/' + encodeURIComponent(dispute.id) + '/review', {
+            status: value, adminNote: note.value,
+          });
+          await loadAdminDisputes();
+        }, message => { statusNode.textContent = message; });
+        actions.append(button);
+      }
+      item.append(actions); root.append(item);
+    }
+    statusNode.textContent = data.disputes.length === 100 ? 'Showing the latest 100 matching reports.' : '';
+  } catch (error) {
+    root.replaceChildren(element('p', error.message));
+  }
+}
 $('open-notifications').addEventListener('click', () => { void loadNotifications(true); });
 $('close-host-profile').addEventListener('click', () => $('host-profile-dialog').close());
 $('close-notifications').addEventListener('click', () => notificationsDialog.close());
@@ -728,7 +777,7 @@ async function showCampaignDetails(draw, trigger) {
 
 async function refresh() {
   const requested = ++revision;
-  const { viewer, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');
+  const { viewer, isAdmin, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');\n  currentIsAdmin = Boolean(isAdmin);\n  $('open-admin-disputes').hidden = !currentIsAdmin;
   if (requested !== revision) return;
   const previousViewerId = currentViewer?.id == null ? null : String(currentViewer.id);
   const nextViewerId = viewer?.id == null ? null : String(viewer.id);
