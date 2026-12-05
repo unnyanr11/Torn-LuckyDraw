@@ -55,6 +55,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/008_campaign_experience.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/009_campaign_delete_protection.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/010_host_accountability.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/011_campaign_refund_tokens.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -63,6 +64,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     transaction: postgres.transaction.bind(postgres),
   };
   let transferToken;
+  let refundToken;
   let transferLogs = null;
   process.env.LUCKY_DRAW_ADMIN_IDS = '9';
   const server = createApp({
@@ -115,6 +117,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(transfer.status, 201);
   const transferCampaign = await transfer.json();
   transferToken = transferCampaign.entryToken;
+  refundToken = transferCampaign.refundToken;
+  assert.match(refundToken, /^RF-[A-F0-9]{20}$/);
   assert.match(transferCampaign.entryToken, /^TH-[A-F0-9]{20}$/);
   const { rows: [storedTransfer] } = await postgres.query(
     'SELECT entry_mode, closes_at, entry_token, entry_item_id, minimum_entries, reveal_delay_hours FROM torn_lucky_draw.campaigns WHERE id = $1',
@@ -372,15 +376,28 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(queuedCancellationRefund.kind, 'item');
   const queuedAssets = typeof queuedCancellationRefund.assets === 'string' ? JSON.parse(queuedCancellationRefund.assets) : queuedCancellationRefund.assets;
   assert.equal(queuedAssets[0].item_id, 206);
-  const cancellationRefundMarked = await post('/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/mark', { reference: 'CANCEL-REFUND-001' }, host);
-  assert.equal(cancellationRefundMarked.status, 200);
+  const { rows: [cancellationTokens] } = await postgres.query(
+    'SELECT refund_token FROM torn_lucky_draw.campaigns WHERE id = $1', [cancellationCampaign.id],
+  );
+  assert.match(cancellationTokens.refund_token, /^RF-[A-F0-9]{20}$/);
+  transferLogs = [{
+    id: 'verified-refund-transfer', timestamp: Math.floor(Date.now() / 1000),
+    details: { title: 'Item receive' },
+    data: { sender: 1, items: [{ id: 206, qty: 10 }], message: 'Refund ' + cancellationTokens.refund_token },
+  }];
+  const refundVerification = await post(
+    '/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/verify', {}, player,
+  );
+  assert.equal(refundVerification.status, 200);
+  assert.equal((await refundVerification.json()).verified, true);
   const { rows: [cancelledSubmission] } = await postgres.query(
     'SELECT refunded_at, refund_reference FROM torn_lucky_draw.submissions WHERE id = $1',
     [submissionId],
   );
   assert.ok(cancelledSubmission.refunded_at);
-  assert.equal(cancelledSubmission.refund_reference, 'CANCEL-REFUND-001');
-  assert.equal((await post('/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/mark', { reference: 'CANCEL-REFUND-002' }, host)).status, 404);
+  assert.equal(cancelledSubmission.refund_reference, 'verified-refund-transfer');
+  assert.equal((await post('/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/verify', {}, player)).status, 200);
+  transferLogs = null;
   await assert.rejects(
     postgres.query('DELETE FROM torn_lucky_draw.campaigns WHERE id = $1', [cancellationCampaign.id]),
     /Campaigns with participation or financial activity cannot be deleted/,
