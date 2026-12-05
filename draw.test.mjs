@@ -242,7 +242,9 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   assert.equal(fixedPrizeStored.mediator_enabled, true);
   assert.equal(fixedPrizeStored.mediator_prize_status, 'awaiting_deposit');
-  assert.deepEqual(JSON.parse(fixedPrizeStored.mediator_prize_requirements), [{ item_id: 206, item: 'Xanax', quantity: 2 }]);
+  const fixedPrizeRequirements = Array.isArray(fixedPrizeStored.mediator_prize_requirements)
+    ? fixedPrizeStored.mediator_prize_requirements : JSON.parse(fixedPrizeStored.mediator_prize_requirements);
+  assert.deepEqual(fixedPrizeRequirements, [{ item_id: 206, item: 'Xanax', quantity: 2 }]);
   const lockedEnrollment = await post('/api/draws/' + fixedItemPrizeCampaign.id + '/enroll', {}, player);
   assert.equal(lockedEnrollment.status, 409, 'participants cannot enroll before item prizes are secured');
   const hostDepositDetails = await (await fetch(base + '/api/draws/' + fixedItemPrizeCampaign.id, { headers: { cookie: host } })).json();
