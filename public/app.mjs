@@ -91,16 +91,38 @@ async function loadAdminDisputes() {
       labelField.placeholder = 'Evidence title (required with link)';
       const urlField = document.createElement('input');
       urlField.name = 'evidenceUrl'; urlField.type = 'url'; urlField.maxLength = 2048;
-      urlField.placeholder = 'https://… evidence link (optional)';
+      urlField.placeholder = 'https://… external evidence link (optional)';
+      const fileField = document.createElement('input');
+      fileField.name = 'evidenceFile'; fileField.type = 'file';
+      fileField.accept = 'application/pdf,image/jpeg,image/png,image/webp';
+      const fileHelp = element('small', 'Private upload · PDF, JPEG, PNG or WebP · maximum 8 MB');
       const add = element('button', 'Add to investigation');
       add.type = 'submit'; add.className = 'secondary';
-      entryForm.append(noteField, labelField, urlField, add);
+      entryForm.append(noteField, labelField, urlField, fileField, fileHelp, add);
       entryForm.onsubmit = event => {
         event.preventDefault();
         void act(add, async () => {
-          await request('/api/admin/host-disputes/' + encodeURIComponent(dispute.id) + '/activity', {
-            note: noteField.value.trim(), evidenceLabel: labelField.value.trim(), evidenceUrl: urlField.value.trim(),
-          });
+          const noteValue = noteField.value.trim();
+          const urlValue = urlField.value.trim();
+          const file = fileField.files?.[0];
+          const labelValue = labelField.value.trim();
+          if (noteValue || urlValue) {
+            await request('/api/admin/host-disputes/' + encodeURIComponent(dispute.id) + '/activity', {
+              note: noteValue, evidenceLabel: labelValue, evidenceUrl: urlValue,
+            });
+          }
+          if (file) {
+            if (!labelValue) throw new Error('Enter an evidence title before uploading a file.');
+            if (file.size > 8 * 1024 * 1024) throw new Error('Evidence files must be 8 MB or smaller.');
+            const response = await fetch('/api/admin/host-disputes/' + encodeURIComponent(dispute.id) + '/files', {
+              method: 'POST', credentials: 'same-origin', cache: 'no-store',
+              headers: { 'Content-Type': file.type, 'X-Evidence-Label': labelValue },
+              body: file,
+            });
+            const result = await response.json().catch(() => null);
+            if (!response.ok || !result) throw new Error(result?.error || 'Evidence upload failed.');
+          }
+          if (!noteValue && !urlValue && !file) throw new Error('Add an investigation note, external link or evidence file.');
           await loadAdminDisputes();
         }, message => { statusNode.textContent = message; });
       };
@@ -118,8 +140,14 @@ async function loadAdminDisputes() {
           if (event.note) entry.append(element('p', event.note));
           if (event.previous_status && event.new_status) entry.append(element('p', event.previous_status + ' → ' + event.new_status));
           if (event.evidence_url) {
-            const link = element('a', event.evidence_label || 'Open evidence');
+            const link = element('a', event.evidence_label || 'Open external evidence');
             link.href = event.evidence_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+            entry.append(link);
+          }
+          if (event.has_file) {
+            const link = element('a', (event.evidence_label || 'Download evidence') + ' · ' + (Number(event.evidence_size_bytes) / 1024 / 1024).toFixed(2) + ' MB');
+            link.href = '/api/admin/host-disputes/' + encodeURIComponent(dispute.id) + '/files/' + encodeURIComponent(event.id) + '/download';
+            link.setAttribute('download', '');
             entry.append(link);
           }
           timeline.append(entry);
