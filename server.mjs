@@ -239,7 +239,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               const eligibility = await checkCampaignEligibility({
                 database: db, campaign, playerId: viewer.id, credentialSecret, torn,
               });
-              const decision = classifyReceivedTransfer({
+              const decision = eligibility.eligible ? classifyReceivedTransfer({
                 campaign,
                 receipt: { sender: ownMatches[0].sender, timestamp: ownMatches[0].timestamp, kind: ownMatches[0].kind, assets: ownMatches[0].assets },
                 entryItemId: campaign.entry_item_id,
@@ -250,7 +250,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                 pausedAtReceipt: pauseWindows.some(window =>
                   ownMatches[0].timestamp * 1000 >= Number(window.paused_at) &&
                   (window.resumed_at == null || ownMatches[0].timestamp * 1000 < Number(window.resumed_at))),
-              });
+              }) : { state: 'refund', reason: eligibility.reason };
               participation = {
                 state: decision.state === 'counted' ? 'successful' : decision.state === 'refund' ? 'invalid' : 'pending',
                 reason: decision.reason,
