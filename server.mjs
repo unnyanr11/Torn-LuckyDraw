@@ -678,24 +678,93 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         `);
         const { rows: [inventoryReconciliation] } = await db.query(`
           WITH expected AS (
-            SELECT 'entry:' || r.campaign_id::text || ':' || r.log_id || ':' || (asset.value->>'item_id') AS movement_key
+            SELECT 'entry:' || r.campaign_id::text || ':' || r.log_id || ':' || (asset.value->>'item_id') AS movement_key,
+                   'incoming'::text AS category
               FROM torn_lucky_draw.receipts r
               JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
               CROSS JOIN LATERAL jsonb_array_elements(r.assets) asset(value)
              WHERE c.mediator_enabled = true AND lower(coalesce(c.entry_item, '')) <> 'cash'
                AND r.kind = 'item' AND r.state = 'counted'
             UNION ALL
-            SELECT 'deposit:' || d.campaign_id::text || ':' || d.log_id || ':' || (asset.value->>'item_id')
+            SELECT 'deposit:' || d.campaign_id::text || ':' || d.log_id || ':' || (asset.value->>'item_id'),
+                   'incoming'
               FROM torn_lucky_draw.mediator_deposits d
               JOIN torn_lucky_draw.campaigns c ON c.id = d.campaign_id
               CROSS JOIN LATERAL jsonb_array_elements(d.assets) asset(value)
              WHERE c.mediator_enabled = true
+            UNION ALL
+            SELECT 'reserve:' || w.campaign_id::text || ':' || w.prize_rank || ':' || item.item_id_value,
+                   'reservation'
+              FROM torn_lucky_draw.winners w
+              JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id
+              CROSS JOIN LATERAL (
+                SELECT coalesce(
+                  CASE WHEN lower(w.prize_item) = lower(c.entry_item) THEN c.entry_item_id END,
+                  (SELECT (req.value->>'item_id')::bigint
+                     FROM jsonb_array_elements(c.mediator_prize_requirements) req(value)
+                    WHERE lower(req.value->>'item') = lower(w.prize_item) LIMIT 1)
+                ) AS item_id_value
+              ) item
+             WHERE c.mediator_enabled = true AND lower(w.prize_item) <> 'cash'
+               AND w.prize_verified_at IS NULL AND c.cancelled_at IS NULL
+               AND item.item_id_value IS NOT NULL
+            UNION ALL
+            SELECT 'refund_awaiting_verification:' || r.campaign_id::text || ':' || r.log_id || ':' || (asset.value->>'item_id'),
+                   'refund_pending'
+              FROM torn_lucky_draw.refund_tasks r
+              JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+              CROSS JOIN LATERAL jsonb_array_elements(r.assets) asset(value)
+             WHERE c.mediator_enabled = true AND r.kind = 'item'
+               AND coalesce(r.refund_from_player_id, c.creator_id) = 4317919
+               AND r.refund_verified_at IS NULL
+            UNION ALL
+            SELECT 'refund_verified:' || r.campaign_id::text || ':' || r.log_id || ':' || (asset.value->>'item_id'),
+                   'refund_verified'
+              FROM torn_lucky_draw.refund_tasks r
+              JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+              CROSS JOIN LATERAL jsonb_array_elements(r.assets) asset(value)
+             WHERE c.mediator_enabled = true AND r.kind = 'item'
+               AND coalesce(r.refund_from_player_id, c.creator_id) = 4317919
+               AND r.refund_verified_at IS NOT NULL
+            UNION ALL
+            SELECT 'delivery:' || w.campaign_id::text || ':' || w.prize_rank || ':' || item.item_id_value,
+                   'delivery'
+              FROM torn_lucky_draw.winners w
+              JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id
+              CROSS JOIN LATERAL (
+                SELECT coalesce(
+                  CASE WHEN lower(w.prize_item) = lower(c.entry_item) THEN c.entry_item_id END,
+                  (SELECT (req.value->>'item_id')::bigint
+                     FROM jsonb_array_elements(c.mediator_prize_requirements) req(value)
+                    WHERE lower(req.value->>'item') = lower(w.prize_item) LIMIT 1)
+                ) AS item_id_value
+              ) item
+             WHERE c.mediator_enabled = true AND lower(w.prize_item) <> 'cash'
+               AND w.prize_verified_at IS NOT NULL AND item.item_id_value IS NOT NULL
+          ), checked AS (
+            SELECT e.category, m.id
+              FROM expected e
+              LEFT JOIN torn_lucky_draw.inventory_movements m ON m.movement_key = e.movement_key
           )
-          SELECT count(*)::integer AS expected_incoming_movements,
-                 count(m.id)::integer AS recorded_incoming_movements,
-                 count(*) FILTER (WHERE m.id IS NULL)::integer AS missing_in_ledger
-            FROM expected e
-            LEFT JOIN torn_lucky_draw.inventory_movements m ON m.movement_key = e.movement_key
+          SELECT count(*)::integer AS expected_movements,
+                 count(id)::integer AS recorded_movements,
+                 count(*) FILTER (WHERE id IS NULL)::integer AS missing_movements,
+                 count(*) FILTER (WHERE category = 'incoming')::integer AS expected_incoming_movements,
+                 count(id) FILTER (WHERE category = 'incoming')::integer AS recorded_incoming_movements,
+                 count(*) FILTER (WHERE category = 'incoming' AND id IS NULL)::integer AS missing_incoming_movements,
+                 count(*) FILTER (WHERE category = 'reservation')::integer AS expected_reservations,
+                 count(id) FILTER (WHERE category = 'reservation')::integer AS recorded_reservations,
+                 count(*) FILTER (WHERE category = 'reservation' AND id IS NULL)::integer AS missing_reservations,
+                 count(*) FILTER (WHERE category = 'refund_pending')::integer AS expected_pending_refunds,
+                 count(id) FILTER (WHERE category = 'refund_pending')::integer AS recorded_pending_refunds,
+                 count(*) FILTER (WHERE category = 'refund_pending' AND id IS NULL)::integer AS missing_pending_refunds,
+                 count(*) FILTER (WHERE category = 'refund_verified')::integer AS expected_verified_refunds,
+                 count(id) FILTER (WHERE category = 'refund_verified')::integer AS recorded_verified_refunds,
+                 count(*) FILTER (WHERE category = 'refund_verified' AND id IS NULL)::integer AS missing_verified_refunds,
+                 count(*) FILTER (WHERE category = 'delivery')::integer AS expected_deliveries,
+                 count(id) FILTER (WHERE category = 'delivery')::integer AS recorded_deliveries,
+                 count(*) FILTER (WHERE category = 'delivery' AND id IS NULL)::integer AS missing_deliveries
+            FROM checked
         `);
         const { rows: inventoryTransactions } = await db.query(`
           SELECT movement.occurred_at, movement.movement_type, movement.item_id,
