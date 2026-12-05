@@ -519,7 +519,34 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
         detailItem(winners, 'Draw fairness commitment', campaign.winner_seed_commitment);
         if (campaign.winner_seed) {
           detailItem(winners, 'Revealed draw seed', campaign.winner_seed);
-          detailItem(winners, 'Verification', 'Hash the revealed seed with SHA-256 and compare it with the commitment above. The seed was committed before winner selection.');
+          detailItem(winners, 'Selection method', 'Each prize tier selects one player uniformly from the remaining eligible players. A player cannot win more than one tier. Selection uses a cryptographic seed committed before the draw.');
+          const verify = element('button', 'Verify seed commitment');
+          verify.type = 'button';
+          verify.className = 'secondary';
+          const result = element('p', '');
+          result.className = 'fairness-verification-result';
+          verify.onclick = async () => {
+            verify.disabled = true;
+            result.textContent = 'Verifying…';
+            try {
+              if (!globalThis.crypto?.subtle) throw new Error('Secure SHA-256 verification is not available in this browser.');
+              const bytes = new TextEncoder().encode(campaign.winner_seed);
+              const digest = await crypto.subtle.digest('SHA-256', bytes);
+              const actual = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+              const valid = actual.toLowerCase() === String(campaign.winner_seed_commitment).toLowerCase();
+              result.textContent = valid
+                ? 'Verified: the revealed seed matches the commitment published before winner selection.'
+                : 'Verification failed: the revealed seed does not match the published commitment.';
+              result.classList.toggle('is-valid', valid);
+              result.classList.toggle('is-invalid', !valid);
+            } catch (error) {
+              result.textContent = error.message;
+              result.classList.remove('is-valid', 'is-invalid');
+            } finally {
+              verify.disabled = false;
+            }
+          };
+          winners.append(verify, result);
         }
       }
       for (const winner of data.winners) {
