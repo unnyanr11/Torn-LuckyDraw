@@ -173,6 +173,24 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     });
   }
 
+  async function queueInvalidTransferRefund(campaign, player, entry, reason) {
+    const logId = 'transfer-' + createHash('sha256').update(String(entry.id)).digest('hex').slice(0, 32);
+    return db.transaction(async tx => {
+      const { rows: [locked] } = await tx.query(
+        'SELECT id FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+        [campaign.id],
+      );
+      if (!locked) return false;
+      await tx.query(`
+        INSERT INTO torn_lucky_draw.refund_tasks
+          (campaign_id, log_id, sender_player_id, kind, assets, reason)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (campaign_id, log_id) DO NOTHING
+      `, [campaign.id, logId, player.id, entry.kind, JSON.stringify(entry.assets), reason]);
+      return true;
+    });
+  }
+
   const logReadCache = new Map();
   const logReadInFlight = new Map();
 
@@ -368,8 +386,11 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                     continue;
                   }
                   selected = { state: 'counted', reason: decision.reason, entry, decision };
-                } else if (!selected || selected.state !== 'counted') {
-                  selected = { ...decision, entry };
+                } else {
+                  if (decision.state === 'refund') {
+                    await queueInvalidTransferRefund(campaign, viewer, entry, decision.reason);
+                  }
+                  if (!selected || selected.state !== 'counted') selected = { ...decision, entry };
                 }
               }
               if (selected?.state === 'counted' && !existingEntry && selected.entry) {
