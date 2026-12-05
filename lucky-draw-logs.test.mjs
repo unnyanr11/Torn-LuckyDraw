@@ -70,8 +70,9 @@ test('refund parser accepts only exact refund-token incoming transfer logs', () 
     { id: 'wrong-token', timestamp: 203, details: { title: 'Money receive' },
       data: { sender: 1, money: 100, message: 'X' + refundToken + 'Y' } },
   ] }, refundToken);
-  assert.equal(events.length, 1);
+  assert.equal(events.length, 2);
   assert.equal(events[0].sender, 1);
+  assert.equal(events[1].sender, 2);
   assert.deepEqual(events[0].assets, [{ item_id: 206, quantity: 10 }]);
   assert.throws(() => refundReceivedLogs({ log: [] }, 'invalid'), /Invalid refund token/);
 });
