@@ -311,6 +311,10 @@ test('free entries are durable across sessions and the scheduled result is publi
   const { rows: [ledgerEntry] } = await postgres.query("SELECT movement_type, item_id, quantity, transaction_id FROM torn_lucky_draw.inventory_movements WHERE movement_key = $1", ['entry:' + transferCampaign.id + ':receipt-1:206']);
   assert.equal(ledgerEntry?.movement_type, 'received_entry', 'receipt trigger appends an entry movement');
   assert.equal(Number(ledgerEntry?.quantity), 10, 'ledger stores the verified received quantity');
+  const { rows: [ledgerDeposit] } = await postgres.query("SELECT movement_type, quantity, transaction_id FROM torn_lucky_draw.inventory_movements WHERE movement_key = $1", ['deposit:' + fixedItemPrizeCampaign.id + ':mediator-deposit-1:206']);
+  assert.equal(ledgerDeposit?.movement_type, 'received_prize_deposit', 'mediator deposit trigger appends a prize deposit movement');
+  assert.equal(Number(ledgerDeposit?.quantity), 2, 'ledger records exact deposited prize quantity');
+  assert.equal(ledgerDeposit?.transaction_id, 'mediator-deposit-1', 'ledger preserves prize deposit Torn log ID');
   assert.equal(ledgerEntry?.transaction_id, 'receipt-1', 'ledger retains the Torn transaction ID');
   await assert.rejects(postgres.query("UPDATE torn_lucky_draw.inventory_movements SET quantity = 999 WHERE movement_key = $1", ['entry:' + transferCampaign.id + ':receipt-1:206']), /append-only/);
   await postgres.query(
