@@ -164,8 +164,8 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
             [campaign.id, receipt.log_id, 'This player already has a counted entry. Return the duplicate transfer.'],
           );
           await tx.query(`
-            INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
-            VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
+            INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason, refund_from_player_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING
           `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Duplicate entry transfer', campaign.mediator_enabled && String(campaign.entry_item).toLowerCase() !== 'cash' ? campaign.mediator_player_id : campaign.creator_id]);
         }
       } else if (state === 'refund') {
@@ -176,7 +176,7 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
         await tx.query(`
           INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason, refund_from_player_id)
           VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING
-        `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason, String(campaign.entry_item).toLowerCase() === 'cash' ? campaign.creator_id : campaign.mediator_player_id]);
+        `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason, campaign.mediator_enabled && String(campaign.entry_item).toLowerCase() !== 'cash' ? campaign.mediator_player_id : campaign.creator_id]);
         await tx.query(
           'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
           [randomUUID(), receipt.sender_player_id, campaign.id, 'entry_refund_' + receipt.log_id, 'Transfer needs a refund',
