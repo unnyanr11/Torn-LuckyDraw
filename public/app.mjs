@@ -208,6 +208,60 @@ async function loadAdminMediator() {
       }
       root.append(inventoryGrid);
     }
+    const inventoryTransactions = Array.isArray(data.inventoryTransactions) ? data.inventoryTransactions : [];
+    root.append(element('h3', 'Inventory transaction history'),
+      element('p', 'Latest 500 recorded item movements. Transaction IDs are shown only when a Torn log confirms the transfer.'));
+    if (!inventoryTransactions.length) {
+      root.append(element('p', 'No item movements have been recorded yet.'));
+    } else {
+      const historyWrap = element('div', '');
+      historyWrap.className = 'mediator-history-wrap';
+      const historyTable = element('table', '');
+      historyTable.className = 'mediator-history-table';
+      const head = element('thead', '');
+      const headerRow = element('tr', '');
+      for (const label of ['Date', 'Movement', 'Item / quantity', 'Campaign', 'Other player', 'Torn transaction ID', 'Status']) {
+        headerRow.append(element('th', label));
+      }
+      head.append(headerRow);
+      historyTable.append(head);
+      const body = element('tbody', '');
+      const movementLabels = {
+        received_entry: 'Entry received',
+        received_prize_deposit: 'Prize deposit received',
+        reserved_for_winner: 'Prize reserved',
+        refund_awaiting_verification: 'Refund awaiting verification',
+        refund_verified: 'Refund verified',
+        prize_delivered: 'Prize delivered',
+      };
+      for (const movement of inventoryTransactions) {
+        const row = element('tr', '');
+        const date = movement.occurred_at ? displayDate(movement.occurred_at) : '—';
+        const transaction = movement.transaction_id || 'Not verified yet';
+        const cells = [
+          date,
+          movementLabels[movement.movement_type] || movement.movement_type,
+          (Number(movement.quantity || 0)).toLocaleString() + ' × ' + movement.item_name + ' (#' + movement.item_id + ')',
+          movement.campaign_title || movement.campaign_id,
+          movement.counterparty_name || ('Torn #' + movement.counterparty_player_id),
+          transaction,
+          movement.status || '—',
+        ];
+        for (let i = 0; i < cells.length; i++) {
+          const cell = element('td', cells[i]);
+          if (i === 5) cell.className = 'mediator-history-transaction-id';
+          row.append(cell);
+        }
+        if (movement.source_transaction_id && movement.source_transaction_id !== movement.transaction_id) {
+          const source = element('small', 'Source log: ' + movement.source_transaction_id);
+          row.children?.[5]?.append(source);
+        }
+        body.append(row);
+      }
+      historyTable.append(body);
+      historyWrap.append(historyTable);
+      root.append(historyWrap);
+    }
     const poolAllocations = Array.isArray(data.poolAllocations) ? data.poolAllocations : [];
     if (poolAllocations.length) {
       root.append(element('h3', 'Private cash-pool allocations'), element('p', 'Administrator-only financial ledger. These values are never included in participant campaign pages.'));
