@@ -437,16 +437,16 @@ test('free entries are durable across sessions and the scheduled result is publi
   const filePath = adminDisputesPath + '/' + disputeRows[0].id + '/files';
   const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3]);
   assert.equal((await fetch(base + filePath, {
-    method: 'POST', headers: { cookie: player, 'content-type': 'image/png', 'x-evidence-label': 'Private receipt' }, body: pngBytes,
+    method: 'POST', headers: { cookie: player, origin, 'content-type': 'image/png', 'x-evidence-label': 'Private receipt' }, body: pngBytes,
   })).status, 403);
   assert.equal((await fetch(base + filePath, {
-    method: 'POST', headers: { cookie: admin, 'content-type': 'image/gif', 'x-evidence-label': 'Bad type' }, body: pngBytes,
+    method: 'POST', headers: { cookie: admin, origin, 'content-type': 'image/gif', 'x-evidence-label': 'Bad type' }, body: pngBytes,
   })).status, 415);
   assert.equal((await fetch(base + filePath, {
-    method: 'POST', headers: { cookie: admin, 'content-type': 'image/png', 'x-evidence-label': 'Fake PNG' }, body: Buffer.from('not an image'),
+    method: 'POST', headers: { cookie: admin, origin, 'content-type': 'image/png', 'x-evidence-label': 'Fake PNG' }, body: Buffer.from('not an image'),
   })).status, 400);
   const uploaded = await fetch(base + filePath, {
-    method: 'POST', headers: { cookie: admin, 'content-type': 'image/png', 'x-evidence-label': 'Private receipt' }, body: pngBytes,
+    method: 'POST', headers: { cookie: admin, origin, 'content-type': 'image/png', 'x-evidence-label': 'Private receipt' }, body: pngBytes,
   });
   assert.equal(uploaded.status, 201);
   const uploadResult = await uploaded.json();
