@@ -1389,9 +1389,12 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             }
           }
           await tx.query(`
-            INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
-            VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-          `, [excludeMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), note]);
+            INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason, refund_from_player_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING
+          `, [excludeMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), note,
+            String((await tx.query('SELECT entry_item, mediator_player_id, creator_id FROM torn_lucky_draw.campaigns WHERE id = $1', [excludeMatch[1]])).rows[0].entry_item).toLowerCase() === 'cash'
+              ? (await tx.query('SELECT creator_id FROM torn_lucky_draw.campaigns WHERE id = $1', [excludeMatch[1]])).rows[0].creator_id
+              : (await tx.query('SELECT mediator_player_id FROM torn_lucky_draw.campaigns WHERE id = $1', [excludeMatch[1]])).rows[0].mediator_player_id]);
         });
         return send(200, { excluded: true, refundQueued: true });
       }
@@ -1404,7 +1407,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         if (note.length < 3 || note.length > 2000) throw new RequestError(400, 'Give a cancellation reason (3–2,000 characters).');
         const cancellation = await db.transaction(async tx => {
           const { rows: [campaign] } = await tx.query(
-            'SELECT creator_id, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            'SELECT creator_id, mediator_player_id, entry_item, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
             [cancelMatch[1]],
           );
           if (!campaign) throw new RequestError(404, 'Campaign not found.');
@@ -1421,9 +1424,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           let refundsQueued = 0;
           for (const receipt of receipts) {
             const result = await tx.query(`
-              INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
-              VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-            `, [cancelMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Campaign cancelled: ' + note]);
+              INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason, refund_from_player_id)
+              VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING
+            `, [cancelMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Campaign cancelled: ' + note,
+              String(campaign.entry_item).toLowerCase() === 'cash' ? campaign.creator_id : campaign.mediator_player_id]);
             refundsQueued += result.rowCount ?? 0;
           }
           const { rows: participants } = await tx.query(`
@@ -1436,7 +1440,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               ) participant
               JOIN torn_lucky_draw.accounts a ON a.player_id = participant.player_id
           `, [cancelMatch[1]]);
-          const message = 'This campaign was cancelled by its host. If you sent a transfer that is due for refund, the host has a refund task. Open the campaign to follow its refund status; completion is confirmed only from your incoming Torn logs.';
+          const message = 'This campaign was cancelled by its host. If your transfer is due for a refund, the responsible account (the host or Unnyan as item mediator) has been notified. Open the campaign to follow its refund status; completion is confirmed only from your incoming Torn logs.';
           for (const participant of participants) {
             await tx.query(
               'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
