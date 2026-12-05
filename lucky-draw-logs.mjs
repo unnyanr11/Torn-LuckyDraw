@@ -3,7 +3,7 @@
  * Only cash/item receive events carrying this campaign's token are returned.
  */
 export function campaignReceivedLogs(payload, token) {
-  if (!/^TH-[A-F0-9]{20}$/.test(token)) throw new Error('Invalid campaign token.');
+  if (!/^(?:TH|MP)-[A-F0-9]{20}$/.test(token)) throw new Error('Invalid campaign or mediator token.');
   const log = payload?.log;
   if (!Array.isArray(log) || log.length > 100) throw new Error('Torn did not return a supported log page.');
   const matches = new RegExp(`(^|[^A-Z0-9])${token}([^A-Z0-9]|$)`, 'i');
