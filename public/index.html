@@ -55,7 +55,19 @@
           <button data-filter="all" aria-pressed="true">All</button>
           <button data-filter="open" aria-pressed="false">Open</button>
           <button data-filter="closed" aria-pressed="false">Closed</button>
+          <button data-filter="saved" aria-pressed="false" hidden>Saved</button>
         </div>
+      </div>
+      <div class="draw-discovery-controls">
+        <label class="campaign-search-label" for="campaign-search">Search campaigns</label>
+        <input id="campaign-search" type="search" placeholder="Search by campaign, host or item…" autocomplete="off">
+        <label class="campaign-sort-label" for="campaign-sort">Sort</label>
+        <select id="campaign-sort">
+          <option value="recommended">Recommended</option>
+          <option value="progress">Closest to minimum</option>
+          <option value="closing">Closing soon</option>
+          <option value="title">Campaign name</option>
+        </select>
       </div>
       <div id="draws" class="draw-grid"><p class="empty">Loading draws…</p></div>
     </section>
