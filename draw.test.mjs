@@ -152,6 +152,8 @@ test('free entries are durable across sessions and the scheduled result is publi
       data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } },
     { id: 'receipt-duplicate-1', timestamp: Math.floor(Date.now() / 1000) + 1, details: { title: 'Item receive' },
       data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Second transfer ' + transferToken } },
+    { id: 'receipt-invalid-1', timestamp: Math.floor(Date.now() / 1000) + 2, details: { title: 'Item receive' },
+      data: { sender: 2, items: [{ id: 206, qty: 5 }], message: 'Invalid transfer ' + transferToken } },
   ];
   const duplicateRefresh = await fetch(base + '/api/draws/' + transferCampaign.id + '?refresh=1', { headers: { cookie: player } }).then(response => response.json());
   assert.equal(duplicateRefresh.participation.state, 'successful');
@@ -172,6 +174,16 @@ test('free entries are durable across sessions and the scheduled result is publi
     [transferCampaign.id, duplicateLogId],
   );
   assert.equal(duplicateCount.count, 1);
+  const invalidLogId = 'transfer-' + createHash('sha256').update('receipt-invalid-1').digest('hex').slice(0, 32);
+  const { rows: [invalidTask] } = await postgres.query(
+    'SELECT sender_player_id, kind, assets, reason FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND log_id = $2',
+    [transferCampaign.id, invalidLogId],
+  );
+  assert.equal(invalidTask.sender_player_id, 2);
+  assert.equal(invalidTask.kind, 'item');
+  const invalidAssets = typeof invalidTask.assets === 'string' ? JSON.parse(invalidTask.assets) : invalidTask.assets;
+  assert.equal(invalidAssets[0].quantity, 5);
+  assert.match(invalidTask.reason, /amount does not match/);
   assert.equal((await post('/api/draws/' + transferCampaign.id + '/pause', {}, player)).status, 403);
   assert.equal((await post('/api/draws/' + transferCampaign.id + '/pause', {}, host)).status, 200);
   assert.equal((await post('/api/draws/' + transferCampaign.id + '/pause', {}, host)).status, 409);
