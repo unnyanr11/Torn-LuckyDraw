@@ -44,6 +44,7 @@ async function loadAdminDisputes() {
     const filter = $('admin-dispute-filter').value;
     const data = await request('/api/admin/host-disputes?status=' + encodeURIComponent(filter));
     root.replaceChildren();
+    if (!data.evidenceUploadsEnabled) statusNode.textContent = 'File uploads are not configured yet. Add SUPABASE_URL and SUPABASE_SECRET_KEY to the server environment.';
     if (!data.disputes.length) root.append(element('p', 'No disputes in this view.'));
     for (const dispute of data.disputes) {
       const item = element('article', '');
@@ -95,7 +96,8 @@ async function loadAdminDisputes() {
       const fileField = document.createElement('input');
       fileField.name = 'evidenceFile'; fileField.type = 'file';
       fileField.accept = 'application/pdf,image/jpeg,image/png,image/webp';
-      const fileHelp = element('small', 'Private upload · PDF, JPEG, PNG or WebP · maximum 8 MB');
+      fileField.disabled = !data.evidenceUploadsEnabled;
+      const fileHelp = element('small', data.evidenceUploadsEnabled ? 'Private upload · PDF, JPEG, PNG or WebP · maximum 8 MB · 10 files / 40 MB per dispute' : 'Private uploads unavailable until the server storage secret is configured.');
       const add = element('button', 'Add to investigation');
       add.type = 'submit'; add.className = 'secondary';
       entryForm.append(noteField, labelField, urlField, fileField, fileHelp, add);
