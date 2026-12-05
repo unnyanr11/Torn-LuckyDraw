@@ -752,6 +752,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                  count(*) FILTER (WHERE category = 'incoming')::integer AS expected_incoming_movements,
                  count(id) FILTER (WHERE category = 'incoming')::integer AS recorded_incoming_movements,
                  count(*) FILTER (WHERE category = 'incoming' AND id IS NULL)::integer AS missing_incoming_movements,
+                 count(*) FILTER (WHERE category = 'incoming' AND id IS NULL)::integer AS missing_in_ledger,
                  count(*) FILTER (WHERE category = 'reservation')::integer AS expected_reservations,
                  count(id) FILTER (WHERE category = 'reservation')::integer AS recorded_reservations,
                  count(*) FILTER (WHERE category = 'reservation' AND id IS NULL)::integer AS missing_reservations,
