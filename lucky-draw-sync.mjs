@@ -166,7 +166,7 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
           await tx.query(`
             INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-          `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Duplicate entry transfer', String(campaign.entry_item).toLowerCase() === 'cash' ? campaign.creator_id : campaign.mediator_player_id]);
+          `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Duplicate entry transfer', campaign.mediator_enabled && String(campaign.entry_item).toLowerCase() !== 'cash' ? campaign.mediator_player_id : campaign.creator_id]);
         }
       } else if (state === 'refund') {
         await tx.query(
