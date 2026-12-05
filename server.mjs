@@ -299,8 +299,12 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               const eligibility = await checkCampaignEligibility({
                 database: db, campaign, playerId: viewer.id, credentialSecret, torn,
               });
-              let selected = null;
-              for (const entry of ownMatches) {
+              const { rows: [existingEntry] } = await db.query(
+                "SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved' LIMIT 1",
+                [campaign.id, viewer.id],
+              );
+              let selected = existingEntry ? { state: 'counted', reason: 'A verified entry is already recorded for this player.', entry: ownMatches[0] } : null;
+              for (const entry of existingEntry ? [] : ownMatches) {
                 const decision = eligibility.eligible ? classifyReceivedTransfer({
                   campaign,
                   receipt: { sender: entry.sender, timestamp: entry.timestamp, kind: entry.kind, assets: entry.assets },
@@ -321,6 +325,22 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                 } else if (!selected || selected.state !== 'counted') {
                   selected = { ...decision, entry };
                 }
+              }
+              if (selected?.state === 'counted' && !existingEntry) {
+                const saved = await persistVerifiedParticipant(
+                  campaign, viewer, selected.entry, {
+                    quantity: classifyReceivedTransfer({
+                      campaign,
+                      receipt: { sender: selected.entry.sender, timestamp: selected.entry.timestamp, kind: selected.entry.kind, assets: selected.entry.assets },
+                      entryItemId: campaign.entry_item_id, enrolled: true,
+                      level: eligibility.level ?? null, factionId: eligibility.factionId ?? null,
+                      pausedAtReceipt: pauseWindows.some(window =>
+                        selected.entry.timestamp * 1000 >= Number(window.paused_at) &&
+                        (window.resumed_at == null || selected.entry.timestamp * 1000 < Number(window.resumed_at))),
+                    }).quantity,
+                  }, eligibility, now,
+                );
+                if (!saved.saved) selected = { state: 'pending', reason: saved.reason, entry: selected.entry };
               }
               participation = {
                 state: selected?.state === 'counted' ? 'successful' : selected?.state === 'pending' ? 'pending' : 'invalid',
