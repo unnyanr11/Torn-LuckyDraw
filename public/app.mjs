@@ -176,6 +176,21 @@ async function loadAdminMediator() {
       ? 'Mediator account: ' + data.mediator.player_name + ' [4317919] · Torn key connected'
       : 'Unnyan must sign in with his Torn API key before item log synchronization can work.';
     const inventoryLedger = Array.isArray(data.inventoryLedger) ? data.inventoryLedger : [];
+    const reconciliation = data.inventoryReconciliation || {};
+    const reconciliationCard = element('article', '');
+    reconciliationCard.className = 'mediator-reconciliation-card';
+    const missingMovements = Number(reconciliation.missing_in_ledger || 0);
+    reconciliationCard.append(
+      element('h3', 'Incoming inventory reconciliation'),
+      element('p', Number(reconciliation.recorded_incoming_movements || 0).toLocaleString() + ' of ' +
+        Number(reconciliation.expected_incoming_movements || 0).toLocaleString() + ' verified incoming movements recorded in the immutable ledger.'),
+      element('p', missingMovements === 0
+        ? 'No missing incoming movement records detected.'
+        : missingMovements.toLocaleString() + ' incoming movement records are missing from the immutable ledger and need review.')
+    );
+    reconciliationCard.classList.add(missingMovements === 0 ? 'mediator-reconciliation-ok' : 'mediator-reconciliation-warning');
+    root.append(reconciliationCard);
+
     root.append(element('h3', 'Complete mediator inventory ledger'),
       element('p', 'Consolidated item quantities across all mediator campaigns. Remaining = received − reserved − awaiting refund − verified refunded − delivered.'));
     if (!inventoryLedger.length) {
