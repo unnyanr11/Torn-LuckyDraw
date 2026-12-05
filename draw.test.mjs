@@ -413,6 +413,18 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal((await post(report, { details: 'A duplicate report.' }, player)).status, 200);
   const { rows: reports } = await postgres.query('SELECT details FROM torn_lucky_draw.draw_reports');
   assert.deepEqual(reports.map(row => row.details), [details]);
+  assert.equal((await fetch(base + '/api/admin/reports')).status, 403);
+  assert.equal((await fetch(base + '/api/admin/reports', { headers: { cookie: player } })).status, 403);
+  assert.equal((await post('/api/admin/reports/' + id + '/2/review', {
+    status: 'reviewed_action', note: 'Reviewed the report and took action.',
+  }, player)).status, 403);
+  const { rows: [reportState] } = await postgres.query(
+    'SELECT status, reviewed_at, reviewed_by FROM torn_lucky_draw.draw_reports WHERE campaign_id = $1 AND reporter_id = 2',
+    [id],
+  );
+  assert.equal(reportState.status, 'pending');
+  assert.equal(reportState.reviewed_at, null);
+  assert.equal(reportState.reviewed_by, null);
 
   assert.equal((await post(entry, {}, player, 'https://example.org')).status, 403);
   assert.equal((await post(entry, {}, host)).status, 403);
