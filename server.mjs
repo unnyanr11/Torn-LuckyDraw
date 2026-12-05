@@ -634,6 +634,27 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
            GROUP BY item_id
            ORDER BY item_name, item_id
         `);
+        const { rows: [inventoryReconciliation] } = await db.query(`
+          WITH expected AS (
+            SELECT 'entry:' || r.campaign_id::text || ':' || r.log_id || ':' || (asset.value->>'item_id') AS movement_key
+              FROM torn_lucky_draw.receipts r
+              JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+              CROSS JOIN LATERAL jsonb_array_elements(r.assets) asset(value)
+             WHERE c.mediator_enabled = true AND lower(coalesce(c.entry_item, '')) <> 'cash'
+               AND r.kind = 'item' AND r.state = 'counted'
+            UNION ALL
+            SELECT 'deposit:' || d.campaign_id::text || ':' || d.log_id || ':' || (asset.value->>'item_id')
+              FROM torn_lucky_draw.mediator_deposits d
+              JOIN torn_lucky_draw.campaigns c ON c.id = d.campaign_id
+              CROSS JOIN LATERAL jsonb_array_elements(d.assets) asset(value)
+             WHERE c.mediator_enabled = true
+          )
+          SELECT count(*)::integer AS expected_incoming_movements,
+                 count(m.id)::integer AS recorded_incoming_movements,
+                 count(*) FILTER (WHERE m.id IS NULL)::integer AS missing_in_ledger
+            FROM expected e
+            LEFT JOIN torn_lucky_draw.inventory_movements m ON m.movement_key = e.movement_key
+        `);
         const { rows: inventoryTransactions } = await db.query(`
           SELECT movement.occurred_at, movement.movement_type, movement.item_id,
                  movement.item_name, movement.quantity, movement.campaign_id,
@@ -649,7 +670,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         `);
         return send(200, {
           mediator: mediator ?? { player_id: 4317919, player_name: 'Unnyan', key_connected: false },
-          campaigns: rows, poolAllocations, inventoryLedger, inventoryTransactions,
+          campaigns: rows, poolAllocations, inventoryLedger, inventoryTransactions, inventoryReconciliation,
         });
       }
 
