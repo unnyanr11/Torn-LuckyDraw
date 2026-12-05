@@ -75,7 +75,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   const server = createApp({
     database, origin, credentialSecret: 'a'.repeat(64),
     storageBaseUrl: 'https://storage.test', storageSecretKey: 'test-secret', storageFetch,
-    verify: async key => ({ id: Number(key.slice(-1)), name: 'Player ' + Number(key.slice(-1)) }),
+    verify: async key => ({ id: Number(key), name: Number(key) === 4317919 ? 'Unnyan' : 'Player ' + Number(key) }),
     torn: async (path, key) => {
       if (path === '/torn/items') return { items: [{ id: 206, name: 'Xanax' }] };
       if (path === '/torn/logtypes') return { logtypes: [{ id: 1, title: 'Money receive' }, { id: 2, title: 'Item receive' }] };
@@ -114,7 +114,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal((await post('/api/login', { key: keyFor(1) })).status, 403);
   assert.equal((await post('/api/register', { key: keyFor(1), name: 'Player 9', tornId: '1' })).status, 400);
   assert.equal((await post('/api/register', { key: keyFor(1), name: 'Player 1', tornId: '9' })).status, 400);
-  for (const id of [1, 2, 3, 9]) assert.equal((await register(keyFor(id))).status, 200);
+  for (const id of [1, 2, 3, 9, 4317919]) assert.equal((await register(keyFor(id))).status, 200);\n  const unnyanAdmin = await login(keyFor(4317919));\n  const adminStatus = await fetch(base + '/api/draws', { headers: { cookie: unnyanAdmin } });\n  assert.equal((await adminStatus.json()).isAdmin, true, 'Unnyan is always a platform administrator');\n  const ordinaryStatus = await fetch(base + '/api/draws', { headers: { cookie: await login(keyFor(1)) } });\n  assert.equal((await ordinaryStatus.json()).isAdmin, false, 'ordinary hosts do not inherit admin access');
   assert.equal((await register(keyFor(1))).status, 409);
   const host = await login(keyFor(1));
   const player = await login(keyFor(2));
