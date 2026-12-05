@@ -412,6 +412,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   const handler = async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     const send = (status, body) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(body));
@@ -437,6 +440,13 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         'SELECT player_id::double precision AS id, player_name AS name FROM torn_lucky_draw.sessions s WHERE token_hash = $1 AND expires_at > $2 AND EXISTS (SELECT 1 FROM torn_lucky_draw.accounts a WHERE a.player_id = s.player_id)',
         [tokenHash, now],
       )).rows[0] ?? null : null;
+
+      if (req.method === 'GET' && pathname === '/api/health') {
+        stage = 'health_check';
+        const startedAt = Date.now();
+        await db.query('SELECT 1');
+        return send(200, { status: 'ok', database: 'reachable', timestamp: new Date(now).toISOString(), databaseLatencyMs: Date.now() - startedAt });
+      }
 
       if (req.method === 'GET' && pathname === '/api/cron/transfer-sync') {
         const secret = process.env.CRON_SECRET;
