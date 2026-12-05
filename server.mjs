@@ -282,6 +282,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         campaign.creator_name = hostAccount?.player_name ?? 'Torn player';
         const isHost = Boolean(viewer && String(viewer.id) === String(campaign.creator_id));
         const isAdmin = Boolean(viewer && adminIds.has(String(viewer.id)));
+        const hostApiCredential = isHost
+          ? await db.query('SELECT 1 FROM torn_lucky_draw.api_credentials WHERE player_id = $1', [campaign.creator_id])
+          : { rows: [] };
         // Read the host's Torn log directly. Matching transfers are evaluated in memory;
         // raw log pages and receipt rows are never written by this verification path.
         let participation = { state: 'not_checked', reason: null, transfer: null, checkedAt: null };
@@ -396,7 +399,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           : { rows: [] };
 
         return send(200, {
-          campaign: publicCampaign, isHost, isAdmin, enrolled: participation.state === 'successful', participation,
+          campaign: publicCampaign, isHost, isAdmin, hostApiConnected: hostApiCredential.rows.length > 0, enrolled: participation.state === 'successful', participation,
           entryToken: viewer || isHost ? campaign.entry_token : null,
           isFavorite, activity: activity.rows,
           submissions: submissions.rows,
