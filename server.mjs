@@ -182,6 +182,83 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     return { checked, verified, waiting };
   }
 
+
+  async function processRefundReminders(now = Date.now()) {
+    const reminderAfter = 24 * 60 * 60 * 1000;
+    const escalationAfter = 72 * 60 * 60 * 1000;
+    const { rows: tasks } = await db.query(`
+      SELECT r.campaign_id, r.log_id, r.sender_player_id, r.refund_queued_at,
+             r.refund_reminder_sent_at, r.refund_escalated_at,
+             c.creator_id, host.player_name AS host_name,
+             recipient.player_id AS registered_recipient
+        FROM torn_lucky_draw.refund_tasks r
+        JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+        LEFT JOIN torn_lucky_draw.accounts host ON host.player_id = c.creator_id
+        LEFT JOIN torn_lucky_draw.accounts recipient ON recipient.player_id = r.sender_player_id
+       WHERE r.refund_verified_at IS NULL
+         AND r.refund_queued_at <= $1
+         AND (r.refund_reminder_sent_at IS NULL OR
+              (r.refund_queued_at <= $2 AND r.refund_escalated_at IS NULL AND recipient.player_id IS NOT NULL))
+       ORDER BY r.refund_queued_at, r.campaign_id, r.log_id
+       LIMIT 50
+    `, [now - reminderAfter, now - escalationAfter]);
+    let reminded = 0, escalated = 0;
+    for (const task of tasks) {
+      await db.transaction(async tx => {
+        if (task.refund_reminder_sent_at == null) {
+          const { rows: [updated] } = await tx.query(`
+            UPDATE torn_lucky_draw.refund_tasks
+               SET refund_reminder_sent_at = $3
+             WHERE campaign_id = $1 AND log_id = $2
+               AND refund_verified_at IS NULL AND refund_reminder_sent_at IS NULL
+             RETURNING campaign_id
+          `, [task.campaign_id, task.log_id, now]);
+          if (updated && task.creator_id) {
+            await tx.query(
+              'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+              [randomUUID(), task.creator_id, task.campaign_id, 'refund_reminder_' + task.log_id,
+                'Refund still pending',
+                'A refund has been waiting for more than 24 hours. Send the exact assets in Torn with its RF- token. Completion is recorded only after the recipient’s incoming Torn log verifies it.',
+                now],
+            );
+            await tx.query(
+              'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+              [task.campaign_id, task.creator_id, 'refund_reminder_sent', 'host',
+                JSON.stringify({ playerId: task.sender_player_id, logId: task.log_id, ageHours: Math.floor((now - Number(task.refund_queued_at)) / 3600000) }), now],
+            );
+            reminded++;
+          }
+        }
+        if (task.refund_escalated_at == null && task.registered_recipient != null &&
+            now - Number(task.refund_queued_at) >= escalationAfter) {
+          const { rows: [updated] } = await tx.query(`
+            UPDATE torn_lucky_draw.refund_tasks
+               SET refund_escalated_at = $3
+             WHERE campaign_id = $1 AND log_id = $2
+               AND refund_verified_at IS NULL AND refund_escalated_at IS NULL
+             RETURNING campaign_id
+          `, [task.campaign_id, task.log_id, now]);
+          if (updated) {
+            await tx.query(
+              'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+              [randomUUID(), task.sender_player_id, task.campaign_id, 'refund_followup_' + task.log_id,
+                'Refund follow-up',
+                'Your refund is still awaiting Torn log verification after 72 hours. Check the campaign for its current status. An unverified status does not prove whether a transfer was sent; the app can confirm it only from your incoming Torn logs.',
+                now],
+            );
+            await tx.query(
+              'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+              [task.campaign_id, task.creator_id, 'refund_followup_sent', 'host',
+                JSON.stringify({ playerId: task.sender_player_id, logId: task.log_id, ageHours: Math.floor((now - Number(task.refund_queued_at)) / 3600000) }), now],
+            );
+            escalated++;
+          }
+        }
+      });
+    }
+    return { reminded, escalated };
+  }
+
   async function processPrizeVerifications(now = Date.now()) {
     if (!credentialSecret) return { checked: 0, verified: 0, waiting: 0 };
     const { rows: tasks } = await db.query(`
@@ -302,8 +379,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         stage = 'transfer_cron';
         await processTransferCampaigns(now);
         const refunds = await processRefundVerifications(now);
+        const reminders = await processRefundReminders(now);
+        const reminders = await processRefundReminders(now);
         const prizes = await processPrizeVerifications(now);
-        return send(200, { processed: true, refunds, prizes });
+        return send(200, { processed: true, refunds, reminders, prizes });
       }
 
       if (req.method === 'GET' && pathname === '/api/draws') {
@@ -415,8 +494,8 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const refunds = viewer
           ? await db.query(
             isHost
-              ? 'SELECT log_id, sender_player_id, kind, assets, reason, refund_token, refund_verified_at, refund_received_log_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id'
-              : 'SELECT log_id, sender_player_id, kind, assets, reason, refund_verified_at FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY log_id',
+              ? 'SELECT log_id, sender_player_id, kind, assets, reason, refund_token, refund_queued_at, refund_reminder_sent_at, refund_escalated_at, refund_verified_at, refund_received_log_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id'
+              : 'SELECT log_id, sender_player_id, kind, assets, reason, refund_queued_at, refund_verified_at FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY log_id',
             isHost ? [campaign.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
@@ -1009,6 +1088,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   handler.processDue = processDue;
   handler.processTransferCampaigns = processTransferCampaigns;
   handler.processRefundVerifications = processRefundVerifications;
+  handler.processRefundReminders = processRefundReminders;
   handler.processPrizeVerifications = processPrizeVerifications;
   return handler;
 }
@@ -1034,7 +1114,7 @@ export function createApp(options) {
   const refundInterval = setInterval(async () => {
     if (refundProcessing) return;
     refundProcessing = true;
-    try { await handler.processRefundVerifications(); } catch { console.error('Could not verify refund receipt logs.'); }
+    try { await handler.processRefundVerifications(); await handler.processRefundReminders(); } catch { console.error('Could not process pending refund reminders.'); }
     finally { refundProcessing = false; }
   }, 60000).unref();
   let prizeProcessing = false;
