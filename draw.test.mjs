@@ -223,7 +223,27 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   assert.equal(retainedCampaign.id, insufficientCampaign.id);
   assert.ok(retainedCampaign.cancelled_at);
+  await postgres.query(
+    'UPDATE torn_lucky_draw.refund_tasks SET refund_queued_at = $3 WHERE campaign_id = $1 AND log_id = $2',
+    [insufficientCampaign.id, 'insufficient-receipt', Date.now() - 25 * 60 * 60 * 1000],
+  );
   const handlerForRefunds = server.listeners('request')[0];
+  const reminderRun = await handlerForRefunds.processRefundReminders(Date.now());
+  assert.deepEqual(reminderRun, { reminded: 1, escalated: 0 });
+  const reminderAgain = await handlerForRefunds.processRefundReminders(Date.now());
+  assert.deepEqual(reminderAgain, { reminded: 0, escalated: 0 });
+  const { rows: [hostReminder] } = await postgres.query(
+    "SELECT event_type FROM torn_lucky_draw.notifications WHERE campaign_id = $1 AND player_id = 1 AND event_type = 'refund_reminder_insufficient-receipt'",
+    [insufficientCampaign.id],
+  );
+  assert.ok(hostReminder);
+  const escalationRun = await handlerForRefunds.processRefundReminders(Date.now() + 49 * 60 * 60 * 1000);
+  assert.deepEqual(escalationRun, { reminded: 0, escalated: 1 });
+  const { rows: [recipientFollowup] } = await postgres.query(
+    "SELECT event_type FROM torn_lucky_draw.notifications WHERE campaign_id = $1 AND player_id = 2 AND event_type = 'refund_followup_insufficient-receipt'",
+    [insufficientCampaign.id],
+  );
+  assert.ok(recipientFollowup);
   const verification = await handlerForRefunds.processRefundVerifications();
   assert.equal(verification.verified, 1);
   const { rows: [verifiedRefund] } = await postgres.query(
