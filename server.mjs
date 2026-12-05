@@ -310,7 +310,11 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             (SELECT count(*) FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state = 'awaiting_eligibility')::integer AS pending_entries,
             (SELECT count(DISTINCT player_id) FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved')::integer AS participant_count,
             (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.drawn_at IS NOT NULL)::integer AS host_completed_campaigns,
-            (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.cancelled_at IS NOT NULL)::integer AS host_cancelled_campaigns
+            (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.cancelled_at IS NOT NULL)::integer AS host_cancelled_campaigns,
+            (SELECT count(*) FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns h ON h.id = w.campaign_id WHERE h.creator_id = c.creator_id)::integer AS host_prizes_awarded,
+            (SELECT count(*) FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns h ON h.id = w.campaign_id WHERE h.creator_id = c.creator_id AND w.received_at IS NOT NULL)::integer AS host_prizes_received,
+            (SELECT count(*) FROM torn_lucky_draw.refund_tasks r JOIN torn_lucky_draw.campaigns h ON h.id = r.campaign_id WHERE h.creator_id = c.creator_id)::integer AS host_refunds_due,
+            (SELECT count(*) FROM torn_lucky_draw.refund_tasks r JOIN torn_lucky_draw.campaigns h ON h.id = r.campaign_id WHERE h.creator_id = c.creator_id AND r.refunded_at IS NOT NULL)::integer AS host_refunds_completed
           FROM torn_lucky_draw.campaigns c WHERE c.id = $1
         `, [campaign.id]);
         campaign.entry_count = stats.entry_count;
@@ -460,10 +464,12 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             isHost || isAdmin ? [campaign.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
-        const refunds = isHost
+        const refunds = viewer
           ? await db.query(
-            'SELECT log_id, sender_player_id, kind, assets, reason, refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id',
-            [campaign.id],
+            isHost || isAdmin
+              ? 'SELECT log_id, sender_player_id, kind, assets, reason, refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id'
+              : 'SELECT log_id, sender_player_id, kind, assets, reason, refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY log_id',
+            isHost || isAdmin ? [campaign.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
         const adminOverrideWindow = isAdmin && campaign.reveal_at != null && now >= Number(campaign.reveal_at) - 86400000 && now < Number(campaign.reveal_at);
@@ -481,6 +487,43 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           submissions: submissions.rows,
           refunds: refunds.rows, winners: winners.rows,
         });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/admin/reports') {
+        if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'This page is restricted to Lucky Draw administrators.');
+        const { rows } = await db.query(`
+          SELECT r.campaign_id, r.reporter_id, reporter.player_name AS reporter_name,
+            r.details, r.created_at, r.reviewed_at, r.status, r.resolution_note,
+            r.reviewed_by, reviewer.player_name AS reviewer_name, c.title AS campaign_title,
+            c.creator_id AS host_id, host.player_name AS host_name
+          FROM torn_lucky_draw.draw_reports r
+          JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+          LEFT JOIN torn_lucky_draw.accounts reporter ON reporter.player_id = r.reporter_id
+          LEFT JOIN torn_lucky_draw.accounts reviewer ON reviewer.player_id = r.reviewed_by
+          LEFT JOIN torn_lucky_draw.accounts host ON host.player_id = c.creator_id
+          ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r.created_at DESC
+          LIMIT 200
+        `);
+        return send(200, { reports: rows });
+      }
+
+      const reportReviewMatch = /^\\/api\\/admin\\/reports\\/([a-f0-9-]{36})\\/(\\d+)\\/review$/.exec(pathname);
+      if (req.method === 'POST' && reportReviewMatch) {
+        if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'This action is restricted to Lucky Draw administrators.');
+        const status = body.status;
+        const note = typeof body.note === 'string' ? body.note.trim() : '';
+        if (!['reviewed_action', 'reviewed_no_action'].includes(status) || note.length < 5 || note.length > 1000) {
+          throw new RequestError(400, 'Choose an outcome and provide a 5–1,000 character review note.');
+        }
+        const { rows } = await db.query(
+          `UPDATE torn_lucky_draw.draw_reports
+           SET status = $3, resolution_note = $4, reviewed_by = $5, reviewed_at = $6
+           WHERE campaign_id = $1 AND reporter_id = $2
+           RETURNING campaign_id`,
+          [reportReviewMatch[1], Number(reportReviewMatch[2]), status, note, viewer.id, now],
+        );
+        if (!rows.length) throw new RequestError(404, 'Report not found.');
+        return send(200, { reviewed: true, status });
       }
 
       if (req.method === 'GET' && pathname === '/api/notifications') {
