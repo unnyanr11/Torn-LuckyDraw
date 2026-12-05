@@ -87,6 +87,66 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     });
   }
 
+  async function persistVerifiedParticipant(campaign, player, entry, decision, eligibility, now) {
+    return db.transaction(async tx => {
+      const { rows: [locked] } = await tx.query(
+        'SELECT drawn_at, cancelled_at, paused_at, closes_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+        [campaign.id],
+      );
+      if (!locked || locked.drawn_at != null || locked.cancelled_at != null || locked.paused_at != null ||
+          (locked.closes_at != null && Number(entry.timestamp) * 1000 >= Number(locked.closes_at))) {
+        return { saved: false, reason: 'The campaign is no longer accepting entries.' };
+      }
+      const { rows: [existing] } = await tx.query(
+        "SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved' LIMIT 1",
+        [campaign.id, player.id],
+      );
+      if (existing) return { saved: false, reason: 'This player already has a verified entry.' };
+      const { rows: [account] } = await tx.query(
+        'SELECT player_name FROM torn_lucky_draw.accounts WHERE player_id = $1',
+        [player.id],
+      );
+      const inserted = await tx.query(`
+        INSERT INTO torn_lucky_draw.submissions (
+          id, campaign_id, player_id, player_name, quantity, tickets, transfer_reference,
+          evidence, status, verified_level, verified_faction_id, created_at
+        ) VALUES ($1, $2, $3, $4, $5, 1, $6, $7, 'approved', $8, $9, $10)
+        ON CONFLICT DO NOTHING RETURNING id
+      `, [
+        randomUUID(), campaign.id, player.id, account?.player_name ?? player.name ?? ('Player ' + player.id),
+        decision.quantity, 'torn-log-' + createHash('sha256').update(String(entry.id)).digest('hex').slice(0, 32),
+        'Verified directly against the host Torn log; campaign token matched. Original log payload is not retained.',
+        eligibility.level ?? null, eligibility.factionId ?? null, now,
+      ]);
+      if (!inserted.rows.length) return { saved: false, reason: 'An entry for this transfer was already recorded.' };
+      await tx.query(
+        'UPDATE torn_lucky_draw.campaigns SET pool_quantity = pool_quantity + $2 WHERE id = $1',
+        [campaign.id, decision.quantity],
+      );
+      await tx.query(
+        'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+        [campaign.id, player.id, 'entry_verified', 'public',
+          JSON.stringify({ playerName: account?.player_name ?? player.name ?? ('Player ' + player.id), quantity: decision.quantity, item: campaign.entry_item }), now],
+      );
+      await tx.query(
+        'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+        [randomUUID(), player.id, campaign.id, 'entry_verified', 'Entry verified',
+          'Your ' + decision.quantity + ' ' + campaign.entry_item + ' transfer has been verified.', now],
+      );
+      const { rows: [stats] } = await tx.query(
+        "SELECT count(*)::integer AS entries FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved'",
+        [campaign.id],
+      );
+      if (Number(stats.entries) >= Number(campaign.minimum_entries) && campaign.threshold_reached_at == null) {
+        await tx.query(
+          'UPDATE torn_lucky_draw.campaigns SET threshold_reached_at = $2, closes_at = $3 WHERE id = $1 AND threshold_reached_at IS NULL',
+          [campaign.id, now, now + Number(campaign.days_after_threshold) * 86400000],
+        );
+      }
+      return { saved: true };
+    });
+  }
+
   const logReadCache = new Map();
   const logReadInFlight = new Map();
 
