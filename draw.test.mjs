@@ -109,12 +109,18 @@ test('free entries are durable across sessions and the scheduled result is publi
     return response.headers.get('set-cookie').split(';')[0];
   };
 
-  const keyFor = id => '000000000000000' + id;
-  const register = key => post('/api/register', { key, name: 'Player ' + Number(key.slice(-1)), tornId: String(Number(key.slice(-1))) });
+  const keyFor = id => String(id).padStart(16, '0');
+  const playerFromKey = key => Number(key) === 4317919 ? 'Unnyan' : 'Player ' + Number(key);
+  const register = key => post('/api/register', { key, name: playerFromKey(key), tornId: String(Number(key)) });
   assert.equal((await post('/api/login', { key: keyFor(1) })).status, 403);
   assert.equal((await post('/api/register', { key: keyFor(1), name: 'Player 9', tornId: '1' })).status, 400);
   assert.equal((await post('/api/register', { key: keyFor(1), name: 'Player 1', tornId: '9' })).status, 400);
-  for (const id of [1, 2, 3, 9, 4317919]) assert.equal((await register(keyFor(id))).status, 200);\n  const unnyanAdmin = await login(keyFor(4317919));\n  const adminStatus = await fetch(base + '/api/draws', { headers: { cookie: unnyanAdmin } });\n  assert.equal((await adminStatus.json()).isAdmin, true, 'Unnyan is always a platform administrator');\n  const ordinaryStatus = await fetch(base + '/api/draws', { headers: { cookie: await login(keyFor(1)) } });\n  assert.equal((await ordinaryStatus.json()).isAdmin, false, 'ordinary hosts do not inherit admin access');
+  for (const id of [1, 2, 3, 9, 4317919]) assert.equal((await register(keyFor(id))).status, 200);
+  const unnyanAdmin = await login(keyFor(4317919));
+  const adminStatus = await fetch(base + '/api/draws', { headers: { cookie: unnyanAdmin } });
+  assert.equal((await adminStatus.json()).isAdmin, true, 'Unnyan is always a platform administrator');
+  const ordinaryStatus = await fetch(base + '/api/draws', { headers: { cookie: await login(keyFor(1)) } });
+  assert.equal((await ordinaryStatus.json()).isAdmin, false, 'ordinary hosts do not inherit admin access');
   assert.equal((await register(keyFor(1))).status, 409);
   const host = await login(keyFor(1));
   const player = await login(keyFor(2));
