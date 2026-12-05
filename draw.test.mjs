@@ -372,16 +372,6 @@ test('free entries are durable across sessions and the scheduled result is publi
   const adminQueue = await (await fetch(base + adminDisputesPath, { headers: { cookie: admin } })).json();
   assert.equal(adminQueue.disputes.length, 1);
   assert.equal(adminQueue.disputes[0].reporter_id, 2);
-  const reviewResponse = await post(adminDisputesPath + '/' + disputeRows[0].id + '/review', {
-    status: 'substantiated', adminNote: 'Compared the campaign evidence.'
-  }, admin);
-  assert.equal(reviewResponse.status, 200);
-  const reviewResult = await reviewResponse.json();
-  assert.equal(reviewResult.dispute.status, 'substantiated');
-  assert.equal(Number(reviewResult.dispute.reviewed_by), 9);
-  const { rows: auditedDispute } = await postgres.query('SELECT status, admin_note, reviewed_by, reviewed_at FROM torn_lucky_draw.host_disputes WHERE id = $1', [disputeRows[0].id]);
-  assert.deepEqual([auditedDispute[0].status, auditedDispute[0].admin_note, Number(auditedDispute[0].reviewed_by)], ['substantiated', 'Compared the campaign evidence.', 9]);
-  assert.ok(auditedDispute[0].reviewed_at);
   const profileAfterRating = await (await fetch(base + '/api/hosts/1')).json();
   assert.equal(profileAfterRating.stats.averageRating, 4);
   assert.equal(profileAfterRating.stats.ratingCount, 1);
@@ -392,6 +382,16 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(participantCampaignDetails.canReviewHost, true);
   assert.equal(participantCampaignDetails.hostFeedbackSubmitted, true);
   assert.equal(participantCampaignDetails.hostDisputeSubmitted, true);
+  const reviewResponse = await post(adminDisputesPath + '/' + disputeRows[0].id + '/review', {
+    status: 'substantiated', adminNote: 'Compared the campaign evidence.'
+  }, admin);
+  assert.equal(reviewResponse.status, 200);
+  const reviewResult = await reviewResponse.json();
+  assert.equal(reviewResult.dispute.status, 'substantiated');
+  assert.equal(Number(reviewResult.dispute.reviewed_by), 9);
+  const { rows: auditedDispute } = await postgres.query('SELECT status, admin_note, reviewed_by, reviewed_at FROM torn_lucky_draw.host_disputes WHERE id = $1', [disputeRows[0].id]);
+  assert.deepEqual([auditedDispute[0].status, auditedDispute[0].admin_note, Number(auditedDispute[0].reviewed_by)], ['substantiated', 'Compared the campaign evidence.', 9]);
+  assert.ok(auditedDispute[0].reviewed_at);
   const profileAfterReview = await (await fetch(base + '/api/hosts/1')).json();
   assert.equal(profileAfterReview.stats.confirmedDisputes, 1);
 });
