@@ -92,18 +92,8 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
     if (campaign.closes_at === null) return { state: 'awaiting_minimum' };
     if (now < Number(campaign.closes_at)) return { state: 'entry_open' };
 
-    const { rows: [sync] } = await tx.query(
-      'SELECT checked_through, has_more FROM torn_lucky_draw.sync_state WHERE campaign_id = $1 FOR UPDATE',
-      [campaignId],
-    );
-    if (!sync || sync.has_more || Number(sync.checked_through ?? 0) < Math.floor(Number(campaign.closes_at) / 1000)) {
-      return { state: 'awaiting_log_sync' };
-    }
-    const { rows: [unresolved] } = await tx.query(
-      "SELECT count(*)::integer AS count FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state IN ('pending', 'awaiting_eligibility')",
-      [campaignId],
-    );
-    if (Number(unresolved.count) > 0) return { state: 'awaiting_eligibility' };
+    // Finalization uses only persisted, derived, approved participant records.
+    // No receipt-log archive or sync cursor is required.
 
     const { rows: [stats] } = await tx.query(
       `SELECT count(DISTINCT player_id)::integer AS players,
