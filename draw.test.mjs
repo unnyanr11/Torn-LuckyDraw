@@ -3,18 +3,10 @@ import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { createApp, verifyTornIdentity } from './server.mjs';
+import { createApp } from './server.mjs';
 import { drawInvitation, drawInvitationLink } from './public/draw-invitation.mjs';
 import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 import { calculatePoolAllocation } from './pool-allocation.mjs';
-
-test('Torn identity verification uses the live Torn API when credentials are configured', {
-  skip: !process.env.TORN_INTEGRATION_API_KEY,
-}, async () => {
-  const identity = await verifyTornIdentity(process.env.TORN_INTEGRATION_API_KEY);
-  assert.ok(Number.isSafeInteger(identity.id) && identity.id > 0);
-  assert.ok(typeof identity.name === 'string' && identity.name.trim());
-});
 
 test('free entries are durable across sessions and the scheduled result is public', async t => {
   const origin = 'http://localhost';
