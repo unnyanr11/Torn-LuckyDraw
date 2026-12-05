@@ -1413,7 +1413,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         if (note.length < 3 || note.length > 2000) throw new RequestError(400, 'Give a cancellation reason (3–2,000 characters).');
         const cancellation = await db.transaction(async tx => {
           const { rows: [campaign] } = await tx.query(
-            'SELECT creator_id, mediator_player_id, entry_item, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            'SELECT creator_id, mediator_player_id, entry_item, mediator_enabled, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
             [cancelMatch[1]],
           );
           if (!campaign) throw new RequestError(404, 'Campaign not found.');
