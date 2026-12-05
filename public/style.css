@@ -506,3 +506,12 @@ dialog form button { justify-self: start; }
 /* Private host feedback and dispute forms */
 #host-feedback-dialog, #host-dispute-dialog { width: min(92vw, 560px); max-height: 88vh; overflow: auto; }
 #host-feedback-dialog form, #host-dispute-dialog form { display: grid; gap: .9rem; }
+
+
+/* Private administrator dispute queue */
+.hero-actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+.admin-dispute-card { padding:18px; margin:14px 0; border:1px solid var(--line, rgba(255,255,255,.12)); border-radius:16px; background:rgba(255,255,255,.035); }
+.admin-dispute-card h3 { margin:0 0 10px; }
+.admin-dispute-card p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.admin-dispute-card textarea { width:100%; min-height:88px; }
+.admin-dispute-card .form-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
