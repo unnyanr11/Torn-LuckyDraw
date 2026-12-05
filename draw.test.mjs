@@ -292,15 +292,11 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(refundTasks[0].log_id, 'insufficient-receipt');
   assert.equal(refundTasks[1].log_id, 'submission-22222222-2222-4222-8222-222222222222');
   assert.equal(refundTasks[1].sender_player_id, 3);
-  const refundMarked = await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'TORN-REFUND-001' }, host);
-  assert.equal(refundMarked.status, 200);
-  const { rows: [markedRefund] } = await postgres.query(
-    'SELECT refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND log_id = $2',
-    [insufficientCampaign.id, 'insufficient-receipt'],
+  assert.equal(
+    (await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'HOST-CLAIM' }, host)).status,
+    404,
+    'Hosts cannot confirm refunds without recipient-side Torn log verification',
   );
-  assert.equal(markedRefund.refund_reference, 'TORN-REFUND-001');
-  assert.ok(markedRefund.refunded_at);
-  assert.equal((await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'TORN-REFUND-002' }, host)).status, 404);
   const insufficientPlayersResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Insufficient distinct players test', description: '',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
