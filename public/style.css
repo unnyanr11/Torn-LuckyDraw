@@ -515,3 +515,14 @@ dialog form button { justify-self: start; }
 .admin-dispute-card p { white-space:pre-wrap; overflow-wrap:anywhere; }
 .admin-dispute-card textarea { width:100%; min-height:88px; }
 .admin-dispute-card .form-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+
+
+.admin-investigation { margin-top:16px; padding-top:14px; border-top:1px solid var(--line, rgba(255,255,255,.12)); }
+.admin-investigation h4 { margin:0 0 10px; }
+.admin-investigation-timeline { display:grid; gap:9px; margin:10px 0 14px; }
+.admin-investigation-event { padding:10px 12px; border-radius:12px; background:rgba(255,255,255,.035); }
+.admin-investigation-event p { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; }
+.admin-investigation-event small { display:block; opacity:.72; margin-top:4px; }
+.admin-investigation-form { display:grid; gap:8px; }
+.admin-investigation-form textarea { min-height:72px; }
+.admin-investigation-form input, .admin-investigation-form textarea { width:100%; }
