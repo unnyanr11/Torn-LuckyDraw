@@ -434,8 +434,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(cancellationDetails.campaign.host_reliability.verifiedRefunds, 0, 'mediator-handled item refunds do not affect host reliability');
   assert.equal(cancellationDetails.campaign.host_reliability.verifiedPrizes, 1);
   assert.equal(cancellationDetails.campaign.host_reliability.score, null);
-  assert.equal(cancellationDetails.hostRefundHistory.length, 1);
-  assert.equal(cancellationDetails.hostRefundHistory[0].title, 'Insufficient entry campaign');
+  assert.equal(cancellationDetails.hostRefundHistory.length, 0, 'mediator refunds are not reported as host refunds');
+  
   assert.equal(cancellationDetails.refunds.length, 1);
   assert.equal(cancellationDetails.refunds[0].refund_token, undefined);
   assert.ok(cancellationDetails.campaign.cancelled_at);
