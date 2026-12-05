@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -60,6 +61,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     transaction: postgres.transaction.bind(postgres),
   };
   let transferToken;
+  let transferLogs = null;
   const server = createApp({
     database, origin, credentialSecret: 'a'.repeat(64),
     verify: async key => ({ id: Number(key.slice(-1)), name: 'Player ' + Number(key.slice(-1)) }),
@@ -67,7 +69,7 @@ test('free entries are durable across sessions and the scheduled result is publi
       if (path === '/torn/items') return { items: [{ id: 206, name: 'Xanax' }] };
       if (path === '/torn/logtypes') return { logtypes: [{ id: 1, title: 'Money receive' }, { id: 2, title: 'Item receive' }] };
       if (path.startsWith('/user/log?')) return {
-        log: [{ id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+        log: transferLogs ?? [{ id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
           data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } }],
         _metadata: { links: { next: null } },
       };
@@ -145,6 +147,31 @@ test('free entries are durable across sessions and the scheduled result is publi
     [transferCampaign.id],
   );
   assert.equal(repeatEntryCount.count, 1);
+  transferLogs = [
+    { id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+      data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } },
+    { id: 'receipt-duplicate-1', timestamp: Math.floor(Date.now() / 1000) + 1, details: { title: 'Item receive' },
+      data: { sender: 2, items: [{ id: 206, qty: 20 }], message: 'Second transfer ' + transferToken } },
+  ];
+  const duplicateRefresh = await fetch(base + '/api/draws/' + transferCampaign.id + '?refresh=1', { headers: { cookie: player } }).then(response => response.json());
+  assert.equal(duplicateRefresh.participation.state, 'successful');
+  const duplicateLogId = 'duplicate-' + createHash('sha256').update('receipt-duplicate-1').digest('hex').slice(0, 32);
+  const { rows: [duplicateTask] } = await postgres.query(
+    'SELECT sender_player_id, kind, assets, reason FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND log_id = $2',
+    [transferCampaign.id, duplicateLogId],
+  );
+  assert.equal(duplicateTask.sender_player_id, 2);
+  assert.equal(duplicateTask.kind, 'item');
+  const duplicateAssets = typeof duplicateTask.assets === 'string' ? JSON.parse(duplicateTask.assets) : duplicateTask.assets;
+  assert.equal(duplicateAssets[0].item_id, 206);
+  assert.equal(duplicateAssets[0].quantity, 20);
+  const duplicateRefreshAgain = await fetch(base + '/api/draws/' + transferCampaign.id + '?refresh=1', { headers: { cookie: player } }).then(response => response.json());
+  assert.equal(duplicateRefreshAgain.participation.state, 'successful');
+  const { rows: [duplicateCount] } = await postgres.query(
+    'SELECT count(*)::integer AS count FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND log_id = $2',
+    [transferCampaign.id, duplicateLogId],
+  );
+  assert.equal(duplicateCount.count, 1);
   assert.equal((await post('/api/draws/' + transferCampaign.id + '/pause', {}, player)).status, 403);
   assert.equal((await post('/api/draws/' + transferCampaign.id + '/pause', {}, host)).status, 200);
   assert.equal((await post('/api/draws/' + transferCampaign.id + '/pause', {}, host)).status, 409);
