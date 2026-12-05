@@ -504,9 +504,130 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             LEFT JOIN torn_lucky_draw.accounts host ON host.player_id = c.creator_id
            ORDER BY a.calculated_at DESC, a.campaign_id DESC LIMIT 100
         `);
+        const { rows: inventoryLedger } = await db.query(`
+          WITH movements AS (
+            -- Count only verified, accepted item receipts held by the mediator.
+            SELECT (asset.value->>'item_id')::bigint AS item_id,
+                   coalesce(nullif(c.entry_item, ''), 'Item #' || (asset.value->>'item_id')) AS item_name,
+                   sum((asset.value->>'quantity')::bigint)::bigint AS quantity,
+                   'received'::text AS bucket
+              FROM torn_lucky_draw.receipts r
+              JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+              JOIN torn_lucky_draw.sync_state s ON s.campaign_id = c.id AND s.owner_player_id = 4317919
+              CROSS JOIN LATERAL jsonb_array_elements(r.assets) AS asset(value)
+             WHERE c.mediator_enabled = true
+               AND lower(coalesce(c.entry_item, '')) <> 'cash'
+               AND r.kind = 'item' AND r.state = 'counted'
+             GROUP BY (asset.value->>'item_id')::bigint, c.entry_item
+
+            UNION ALL
+
+            -- Fixed item prize deposits received directly by the mediator.
+            SELECT (asset.value->>'item_id')::bigint AS item_id,
+                   coalesce(requirement.value->>'item', 'Item #' || (asset.value->>'item_id')) AS item_name,
+                   sum((asset.value->>'quantity')::bigint)::bigint AS quantity,
+                   'received'::text AS bucket
+              FROM torn_lucky_draw.mediator_deposits d
+              JOIN torn_lucky_draw.campaigns c ON c.id = d.campaign_id
+              CROSS JOIN LATERAL jsonb_array_elements(d.assets) AS asset(value)
+              LEFT JOIN LATERAL (
+                SELECT value
+                  FROM jsonb_array_elements(c.mediator_prize_requirements) AS requirement(value)
+                 WHERE (value->>'item_id')::bigint = (asset.value->>'item_id')::bigint
+                 LIMIT 1
+              ) requirement ON true
+             WHERE c.mediator_enabled = true
+             GROUP BY (asset.value->>'item_id')::bigint, requirement.value->>'item'
+
+            UNION ALL
+
+            -- Items committed to mediator-delivered prizes but not yet verified delivered.
+            SELECT coalesce(
+                     CASE WHEN lower(w.prize_item) = lower(c.entry_item) THEN c.entry_item_id END,
+                     (SELECT (req.value->>'item_id')::bigint
+                        FROM jsonb_array_elements(c.mediator_prize_requirements) AS req(value)
+                       WHERE lower(req.value->>'item') = lower(w.prize_item)
+                       LIMIT 1)
+                   ) AS item_id,
+                   w.prize_item AS item_name,
+                   sum(w.quantity)::bigint AS quantity,
+                   'reserved'::text AS bucket
+              FROM torn_lucky_draw.winners w
+              JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id
+             WHERE c.mediator_enabled = true
+               AND lower(w.prize_item) <> 'cash'
+               AND w.prize_verified_at IS NULL
+               AND c.cancelled_at IS NULL
+             GROUP BY 1, w.prize_item
+            HAVING coalesce(
+                     CASE WHEN lower(w.prize_item) = lower(c.entry_item) THEN c.entry_item_id END,
+                     (SELECT (req.value->>'item_id')::bigint
+                        FROM jsonb_array_elements(c.mediator_prize_requirements) AS req(value)
+                       WHERE lower(req.value->>'item') = lower(w.prize_item)
+                       LIMIT 1)
+                   ) IS NOT NULL
+
+            UNION ALL
+
+            -- Outgoing mediator refunds remain committed until recipient-side verification.
+            SELECT (asset.value->>'item_id')::bigint AS item_id,
+                   'Item #' || (asset.value->>'item_id') AS item_name,
+                   sum((asset.value->>'quantity')::bigint)::bigint AS quantity,
+                   CASE WHEN r.refund_verified_at IS NULL THEN 'awaiting_refund' ELSE 'verified_refunded' END AS bucket
+              FROM torn_lucky_draw.refund_tasks r
+              JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+              CROSS JOIN LATERAL jsonb_array_elements(r.assets) AS asset(value)
+             WHERE r.kind = 'item'
+               AND coalesce(r.refund_from_player_id, c.creator_id) = 4317919
+             GROUP BY (asset.value->>'item_id')::bigint, r.refund_verified_at
+
+            UNION ALL
+
+            -- Completed item prize deliveries from the mediator account.
+            SELECT coalesce(
+                     CASE WHEN lower(w.prize_item) = lower(c.entry_item) THEN c.entry_item_id END,
+                     (SELECT (req.value->>'item_id')::bigint
+                        FROM jsonb_array_elements(c.mediator_prize_requirements) AS req(value)
+                       WHERE lower(req.value->>'item') = lower(w.prize_item)
+                       LIMIT 1)
+                   ) AS item_id,
+                   w.prize_item AS item_name,
+                   sum(w.quantity)::bigint AS quantity,
+                   'delivered'::text AS bucket
+              FROM torn_lucky_draw.winners w
+              JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id
+             WHERE c.mediator_enabled = true
+               AND lower(w.prize_item) <> 'cash'
+               AND w.prize_verified_at IS NOT NULL
+             GROUP BY 1, w.prize_item
+            HAVING coalesce(
+                     CASE WHEN lower(w.prize_item) = lower(c.entry_item) THEN c.entry_item_id END,
+                     (SELECT (req.value->>'item_id')::bigint
+                        FROM jsonb_array_elements(c.mediator_prize_requirements) AS req(value)
+                       WHERE lower(req.value->>'item') = lower(w.prize_item)
+                       LIMIT 1)
+                   ) IS NOT NULL
+          )
+          SELECT item_id,
+                 coalesce(max(item_name), 'Item #' || item_id::text) AS item_name,
+                 coalesce(sum(quantity) FILTER (WHERE bucket = 'received'), 0)::bigint AS received_quantity,
+                 coalesce(sum(quantity) FILTER (WHERE bucket = 'reserved'), 0)::bigint AS reserved_quantity,
+                 coalesce(sum(quantity) FILTER (WHERE bucket = 'awaiting_refund'), 0)::bigint AS awaiting_refund_quantity,
+                 coalesce(sum(quantity) FILTER (WHERE bucket = 'verified_refunded'), 0)::bigint AS verified_refunded_quantity,
+                 coalesce(sum(quantity) FILTER (WHERE bucket = 'delivered'), 0)::bigint AS delivered_quantity,
+                 (coalesce(sum(quantity) FILTER (WHERE bucket = 'received'), 0)
+                  - coalesce(sum(quantity) FILTER (WHERE bucket = 'reserved'), 0)
+                  - coalesce(sum(quantity) FILTER (WHERE bucket = 'awaiting_refund'), 0)
+                  - coalesce(sum(quantity) FILTER (WHERE bucket = 'verified_refunded'), 0)
+                  - coalesce(sum(quantity) FILTER (WHERE bucket = 'delivered'), 0))::bigint AS remaining_quantity
+            FROM movements
+           WHERE item_id IS NOT NULL
+           GROUP BY item_id
+           ORDER BY item_name, item_id
+        `);
         return send(200, {
           mediator: mediator ?? { player_id: 4317919, player_name: 'Unnyan', key_connected: false },
-          campaigns: rows, poolAllocations,
+          campaigns: rows, poolAllocations, inventoryLedger,
         });
       }
 
