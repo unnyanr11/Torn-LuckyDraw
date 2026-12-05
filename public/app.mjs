@@ -175,6 +175,39 @@ async function loadAdminMediator() {
     statusNode.textContent = data.mediator?.key_connected
       ? 'Mediator account: ' + data.mediator.player_name + ' [4317919] · Torn key connected'
       : 'Unnyan must sign in with his Torn API key before item log synchronization can work.';
+    const inventoryLedger = Array.isArray(data.inventoryLedger) ? data.inventoryLedger : [];
+    root.append(element('h3', 'Complete mediator inventory ledger'),
+      element('p', 'Consolidated item quantities across all mediator campaigns. Remaining = received − reserved − awaiting refund − verified refunded − delivered.'));
+    if (!inventoryLedger.length) {
+      root.append(element('p', 'No verified item inventory has been recorded yet.'));
+    } else {
+      const inventoryGrid = element('div', '');
+      inventoryGrid.className = 'mediator-inventory-grid';
+      for (const item of inventoryLedger) {
+        const quantity = key => Number(item[key] || 0).toLocaleString();
+        const itemCard = element('article', '');
+        itemCard.className = 'mediator-inventory-card';
+        itemCard.append(element('h4', item.item_name + ' · Item #' + item.item_id));
+        const remaining = Number(item.remaining_quantity || 0);
+        const remainingLine = element('p', 'Remaining in custody: ' + remaining.toLocaleString());
+        remainingLine.className = remaining < 0 ? 'mediator-inventory-deficit' : 'mediator-inventory-remaining';
+        itemCard.append(remainingLine);
+        const breakdown = element('dl', '');
+        breakdown.className = 'mediator-inventory-breakdown';
+        for (const [label, key] of [
+          ['Received', 'received_quantity'],
+          ['Reserved for prizes', 'reserved_quantity'],
+          ['Awaiting refund verification', 'awaiting_refund_quantity'],
+          ['Verified refunded', 'verified_refunded_quantity'],
+          ['Delivered to winners', 'delivered_quantity'],
+        ]) {
+          breakdown.append(element('dt', label), element('dd', quantity(key)));
+        }
+        itemCard.append(breakdown);
+        inventoryGrid.append(itemCard);
+      }
+      root.append(inventoryGrid);
+    }
     const poolAllocations = Array.isArray(data.poolAllocations) ? data.poolAllocations : [];
     if (poolAllocations.length) {
       root.append(element('h3', 'Private cash-pool allocations'), element('p', 'Administrator-only financial ledger. These values are never included in participant campaign pages.'));
