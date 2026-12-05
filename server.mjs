@@ -95,7 +95,9 @@ export async function verifyTornIdentity(key, fetcher = fetch) {
 export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false, credentialSecret = process.env.LUCKY_DRAW_KEY_ENCRYPTION_SECRET, torn = tornGet, storageBaseUrl = process.env.SUPABASE_URL ?? 'https://qqbjuuxdktkbarcrzxjm.supabase.co', storageSecretKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY, storageFetch = fetch }) {
   const assets = serveAssets ? loadAssets() : new Map();
   const cookie = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
-  // The mediator account is also the platform owner and permanent administrator.\n  // LUCKY_DRAW_ADMIN_IDS may grant additional, explicitly configured admin access.\n  const adminIds = new Set(['4317919', ...String(process.env.LUCKY_DRAW_ADMIN_IDS ?? '').split(',').map(value => value.trim()).filter(value => /^\\d+$/.test(value))]);
+  // The mediator account is also the platform owner and permanent administrator.
+  // LUCKY_DRAW_ADMIN_IDS may grant additional, explicitly configured admin access.
+  const adminIds = new Set(['4317919', ...String(process.env.LUCKY_DRAW_ADMIN_IDS ?? '').split(',').map(value => value.trim()).filter(value => /^\d+$/.test(value))]);
 
   async function processDue(now = Date.now()) {
     await db.transaction(async tx => {
