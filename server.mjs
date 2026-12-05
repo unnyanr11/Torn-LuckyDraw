@@ -1109,18 +1109,45 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             throw new RequestError(400, 'A valid host faction could not be verified.');
           }
         }
+        const fixedItemPrizes = prizeMode === 'fixed'
+          ? cleanPrizes.filter(prize => prize.item.trim().toLowerCase() !== 'cash') : [];
+        const needsMediator = entryItem.toLowerCase() !== 'cash' || fixedItemPrizes.length > 0;
+        let mediatorKey = null;
+        let mediatorItems = [];
+        if (needsMediator) {
+          const { rows: [mediatorCredential] } = await db.query(
+            'SELECT encrypted_key FROM torn_lucky_draw.api_credentials WHERE player_id = $1', [4317919],
+          );
+          if (!mediatorCredential) {
+            throw new RequestError(409, 'Unnyan must sign in to Torn Lucky Draw with his Torn API key before item campaigns can be created.');
+          }
+          mediatorKey = decryptTornKey(mediatorCredential.encrypted_key, credentialSecret);
+          try {
+            const catalogue = await torn('/torn/items', mediatorKey);
+            mediatorItems = Array.isArray(catalogue.items) ? catalogue.items : Object.values(catalogue.items ?? {});
+          } catch {
+            throw new RequestError(503, 'Unnyan’s Torn key must have item access so the mediator can verify item custody.');
+          }
+        }
         let entryItemId = null;
         if (entryItem.toLowerCase() !== 'cash') {
-          let catalogue;
-          try { catalogue = await torn('/torn/items', hostKey); }
-          catch { throw new RequestError(503, 'Could not load Torn item names. Check that the host key has Torn item access.'); }
-          const items = Array.isArray(catalogue.items) ? catalogue.items : Object.values(catalogue.items ?? {});
-          const match = items.find(item => String(item?.name ?? '').trim().toLowerCase() === entryItem.toLowerCase());
+          const match = mediatorItems.find(item => String(item?.name ?? '').trim().toLowerCase() === entryItem.toLowerCase());
           if (!Number.isSafeInteger(Number(match?.id)) || Number(match.id) <= 0) {
-            throw new RequestError(400, 'Choose an item name that exists in Torn’s item catalogue.');
+            throw new RequestError(400, 'Choose an entry item that exists in Torn’s item catalogue.');
           }
           entryItemId = Number(match.id);
         }
+        const mediatorPrizeRequirements = fixedItemPrizes.map(prize => {
+          const match = mediatorItems.find(item => String(item?.name ?? '').trim().toLowerCase() === prize.item.toLowerCase());
+          if (!Number.isSafeInteger(Number(match?.id)) || Number(match.id) <= 0) {
+            throw new RequestError(400, 'Prize item "' + prize.item + '" does not exist in Torn’s item catalogue.');
+          }
+          return { item_id: Number(match.id), item: String(match.name), quantity: Number(prize.quantity) };
+        });
+        const mediatorPrizeToken = mediatorPrizeRequirements.length
+          ? 'MP-' + randomBytes(10).toString('hex').toUpperCase() : null;
+        const mediatorPrizeStatus = mediatorPrizeRequirements.length ? 'awaiting_deposit' : 'not_required';
+        const transferOwnerId = entryItem.toLowerCase() === 'cash' ? viewer.id : 4317919;
         const entryToken = 'TH-' + randomBytes(10).toString('hex').toUpperCase();
         const syncParameters = { from: String(Math.floor(now / 1000)), limit: '100' };
         await db.transaction(async tx => {
@@ -1129,19 +1156,28 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               id, title, description, closes_at, creator_id, entry_mode, audience, faction_id,
               entry_token, entry_verification, entry_item, entry_item_id, quantity_per_ticket, max_tickets_per_player,
               prize_mode, prizes, deposit_mode, maximum_deposit, minimum_entries,
-              days_after_threshold, closing_policy, reveal_delay_hours, fair_entry_rules
+              days_after_threshold, closing_policy, reveal_delay_hours, fair_entry_rules,
+              mediator_player_id, mediator_prize_token, mediator_prize_requirements, mediator_prize_status
             ) VALUES (
               $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, 'token', $8, $9, $10, 1,
-              $11, $12, $13, $14, $15, $16, 'entry_threshold', $17, true
+              $11, $12, $13, $14, $15, $16, 'entry_threshold', $17, true,
+              4317919, $18, $19, $20
             )
           `, [
             id, title, description, viewer.id, audience, factionId, entryToken, entryItem,
             entryItemId, quantity, prizeMode, JSON.stringify(cleanPrizes), depositMode, maximumDeposit,
-            minimumEntries, daysAfterThreshold, revealDelayHours,
+            minimumEntries, daysAfterThreshold, revealDelayHours, mediatorPrizeToken,
+            JSON.stringify(mediatorPrizeRequirements), mediatorPrizeStatus,
           ]);
           await tx.query(
             'INSERT INTO torn_lucky_draw.sync_state (campaign_id, owner_player_id, parameters) VALUES ($1, $2, $3)',
-            [id, viewer.id, syncParameters],
+            [id, transferOwnerId, syncParameters],
+          );
+          if (mediatorPrizeRequirements.length) {
+            await tx.query(
+              'INSERT INTO torn_lucky_draw.mediator_sync_state (campaign_id, owner_player_id, parameters) VALUES ($1, $2, $3)',
+              [id, 4317919, syncParameters],
+            );
           );
           await tx.query(
             'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
