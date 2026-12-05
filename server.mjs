@@ -922,29 +922,28 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
 
       const receivedMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/received$/.exec(pathname);
       if (receivedMatch) {
-        const { rows: [campaign] } = await db.query(
-          'SELECT reveal_at FROM torn_lucky_draw.campaigns WHERE id = $1',
-          [receivedMatch[1]],
-        );
-        if (!campaign) throw new RequestError(404, 'Campaign not found.');
-        if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Results are not revealed yet.');
-        const { rows: [winner] } = await db.query(
-          'UPDATE torn_lucky_draw.winners SET received_at = $4 WHERE campaign_id = $1 AND prize_rank = $2 AND player_id = $3 AND paid_at IS NOT NULL AND received_at IS NULL RETURNING player_name, prize_item, quantity',
-          [receivedMatch[1], Number(receivedMatch[2]), viewer.id, now],
-        );
-        if (!winner) throw new RequestError(404, 'Only the winning player can confirm a sent prize.');
-        const { rows: [campaignOwner] } = await db.query(
-          'SELECT creator_id FROM torn_lucky_draw.campaigns WHERE id = $1', [receivedMatch[1]],
-        );
-        await db.query(
-          'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
-          [randomUUID(), campaignOwner.creator_id, receivedMatch[1], 'winner_prize_received', 'Prize receipt confirmed',
-            winner.player_name + ' confirmed receiving ' + winner.quantity + ' ' + winner.prize_item + '.', now],
-        );
-        await db.query(
-          'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
-          [receivedMatch[1], viewer.id, 'winner_prize_received', 'public', JSON.stringify({ playerName: winner.player_name, quantity: winner.quantity, item: winner.prize_item }), now],
-        );
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT reveal_at, creator_id FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [receivedMatch[1]],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Results are not revealed yet.');
+          const { rows: [winner] } = await tx.query(
+            'UPDATE torn_lucky_draw.winners SET received_at = $4 WHERE campaign_id = $1 AND prize_rank = $2 AND player_id = $3 AND paid_at IS NOT NULL AND received_at IS NULL RETURNING player_name, prize_item, quantity',
+            [receivedMatch[1], Number(receivedMatch[2]), viewer.id, now],
+          );
+          if (!winner) throw new RequestError(404, 'Only the winning player can confirm a sent prize.');
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+            [randomUUID(), campaign.creator_id, receivedMatch[1], 'winner_prize_received', 'Prize receipt confirmed',
+              winner.player_name + ' confirmed receiving ' + winner.quantity + ' ' + winner.prize_item + '.', now],
+          );
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [receivedMatch[1], viewer.id, 'winner_prize_received', 'public', JSON.stringify({ playerName: winner.player_name, quantity: winner.quantity, item: winner.prize_item }), now],
+          );
+        });
         return send(200, { received: true });
       }
 
