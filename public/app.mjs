@@ -188,13 +188,13 @@ async function loadAdminMediator() {
       const prizeInventory = Array.isArray(campaign.prize_deposit_inventory) ? campaign.prize_deposit_inventory : [];
       const prizeRequirements = Array.isArray(campaign.mediator_prize_requirements) ? campaign.mediator_prize_requirements : JSON.parse(campaign.mediator_prize_requirements || '[]');
       if (entryInventory.length) {
-        card.append(element('strong', 'Verified entry items in custody'));
+        card.append(element('strong', 'Verified entry item receipts (gross)'));
         const list = element('ul', '');
         for (const asset of entryInventory) list.append(element('li', (asset.quantity || 0) + ' × ' + campaign.entry_item + ' (item #' + asset.item_id + ')'));
         card.append(list);
       }
       if (prizeInventory.length) {
-        card.append(element('strong', 'Fixed prize items received'));
+        card.append(element('strong', 'Fixed prize item deposits received (gross)'));
         const list = element('ul', '');
         for (const asset of prizeInventory) {
           const itemName = prizeRequirements.find(item => Number(item.item_id) === Number(asset.item_id))?.item || ('Item #' + asset.item_id);
