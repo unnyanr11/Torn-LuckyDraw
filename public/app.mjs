@@ -180,6 +180,7 @@ async function loadAdminMediator() {
     const reconciliationCard = element('article', '');
     reconciliationCard.className = 'mediator-reconciliation-card';
     const missingMovements = Number(reconciliation.missing_movements ?? reconciliation.missing_in_ledger ?? 0);
+    const unexpectedMovements = Number(reconciliation.unexpected_movements ?? 0);
     const reconciliationRows = [
       ['Incoming entries and prize deposits', 'recorded_incoming_movements', 'expected_incoming_movements', 'missing_incoming_movements'],
       ['Winner prize reservations', 'recorded_reservations', 'expected_reservations', 'missing_reservations'],
@@ -204,8 +205,12 @@ async function loadAdminMediator() {
     reconciliationCard.append(reconciliationList,
       element('p', missingMovements === 0
         ? 'No missing movement records detected across incoming inventory, reservations, refunds or deliveries.'
-        : missingMovements.toLocaleString() + ' movement records are missing from the immutable ledger and need review.'));
-    reconciliationCard.classList.add(missingMovements === 0 ? 'mediator-reconciliation-ok' : 'mediator-reconciliation-warning');
+        : missingMovements.toLocaleString() + ' expected movement records are missing from the immutable ledger and need review.'),
+      element('p', unexpectedMovements === 0
+        ? 'No unexpected or orphaned ledger records detected.'
+        : unexpectedMovements.toLocaleString() + ' ledger records do not match a current source record and need investigation.'));
+    reconciliationCard.classList.add(missingMovements === 0 && unexpectedMovements === 0
+      ? 'mediator-reconciliation-ok' : 'mediator-reconciliation-warning');
     root.append(reconciliationCard);
 
     root.append(element('h3', 'Complete mediator inventory ledger'),
