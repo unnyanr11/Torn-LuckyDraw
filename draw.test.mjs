@@ -284,6 +284,21 @@ test('free entries are durable across sessions and the scheduled result is publi
     item.movement_type === 'received_entry' &&
     item.transaction_id === 'receipt-1'
   ), 'verified item entry appears in mediator transaction history');
+  await postgres.query(
+    'UPDATE torn_lucky_draw.campaigns SET drawn_at = $2 WHERE id = $1',
+    [transferCampaign.id, Date.now() - 60 * 86400000],
+  );
+  await postgres.query('SELECT torn_lucky_draw.purge_expired_transfer_logs()');
+  const { rows: retainedMediatorReceipt } = await postgres.query(
+    'SELECT log_id FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND log_id = $2',
+    [transferCampaign.id, 'receipt-1'],
+  );
+  assert.equal(retainedMediatorReceipt.length, 1, 'mediator receipts are retained for long-term inventory history');
+  const { rows: retainedMediatorCursor } = await postgres.query(
+    'SELECT campaign_id FROM torn_lucky_draw.sync_state WHERE campaign_id = $1',
+    [transferCampaign.id],
+  );
+  assert.equal(retainedMediatorCursor.length, 1, 'mediator sync cursor is retained with its audit history');
   const { rows: [securedPrize] } = await postgres.query(
     'SELECT mediator_prize_status, mediator_prize_deposited_at FROM torn_lucky_draw.campaigns WHERE id = $1',
     [fixedItemPrizeCampaign.id],
