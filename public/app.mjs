@@ -11,7 +11,6 @@ let currentViewer;
 let currentCampaigns;
 let campaignPageOpened = false;
 const viewStateKey = 'lucky-draw-view:' + location.pathname + location.search;
-const firstVisitPromptKey = 'lucky-draw-auth-prompt-seen';
 let savedViewState = {};
 try { savedViewState = JSON.parse(sessionStorage.getItem(viewStateKey) || '{}'); } catch {}
 let filter = ['all', 'open', 'closed', 'saved'].includes(savedViewState.filter) ? savedViewState.filter : 'all';
@@ -643,7 +642,8 @@ async function refresh() {
   const previousViewerId = currentViewer?.id == null ? null : String(currentViewer.id);
   const nextViewerId = viewer?.id == null ? null : String(viewer.id);
   if (previousViewerId !== nextViewerId) campaignPageOpened = false;
-  $('signin').hidden = Boolean(viewer);
+  $('signin').hidden = true;
+  $('landing-actions').hidden = Boolean(viewer);
   $('account').hidden = !viewer;
   $('open-create').hidden = !viewer;
   $('open-notifications').hidden = !viewer;
@@ -660,16 +660,6 @@ async function refresh() {
   currentViewer = viewer;
   if (viewer) loadNotifications(false).catch(() => {});
   if (viewer && $('signin-dialog')?.open) $('signin-dialog').close();
-  if (viewer) {
-    try { localStorage.setItem(firstVisitPromptKey, '1'); } catch {}
-  } else {
-    let showWelcome = false;
-    try { showWelcome = localStorage.getItem(firstVisitPromptKey) !== '1'; } catch { showWelcome = true; }
-    if (showWelcome && !$('signin-dialog').open) {
-      showRegistration(false);
-      $('signin-dialog').showModal();
-    }
-  }
   currentCampaigns = campaigns;
   renderDraws();
   if (isCampaignPage) {
@@ -784,16 +774,19 @@ function showRegistration(registering) {
   status('');
   shown.elements[registering ? 'name' : 'key'].focus();
 }
+function openSignin(registering = false) {
+  showRegistration(registering);
+  const signinDialog = $('signin-dialog');
+  if (!signinDialog.open) signinDialog.showModal();
+}
+$('landing-signup').onclick = () => openSignin(true);
+$('landing-signin').onclick = () => openSignin(false);
 $('show-register').onclick = () => showRegistration(true);
 $('show-login').onclick = () => showRegistration(false);
 function dismissSignin() {
-  try { localStorage.setItem(firstVisitPromptKey, '1'); } catch {}
   if ($('signin-dialog').open) $('signin-dialog').close();
 }
 $('close-signin').onclick = dismissSignin;
-$('signin-dialog').addEventListener('close', () => {
-  try { localStorage.setItem(firstVisitPromptKey, '1'); } catch {}
-});
 $('signin-dialog').addEventListener('click', event => {
   if (event.target === $('signin-dialog')) dismissSignin();
 });
