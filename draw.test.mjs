@@ -54,6 +54,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   let refundToken;
   let prizeToken;
   let mediatorDepositToken;
+  let mediatorPrizeReturnToken;
   process.env.LUCKY_DRAW_ADMIN_IDS = '9';
   const storedEvidence = new Map();
   const storageFetch = async (url, options = {}) => {
@@ -93,6 +94,8 @@ test('free entries are durable across sessions and the scheduled result is publi
             data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } }] : []),
           ...(mediatorDepositToken ? [{ id: 'mediator-deposit-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
             data: { sender: 1, items: [{ id: 206, qty: 2 }], message: 'Deposit ' + mediatorDepositToken } }] : []),
+          ...(mediatorPrizeReturnToken ? [{ id: 'mediator-prize-return-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+            data: { sender: 4317919, items: [{ id: 206, qty: 2 }], message: 'Refund ' + mediatorPrizeReturnToken } }] : []),
         ];
         return { log, _metadata: { links: { next: null } } };
       }
@@ -267,6 +270,22 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.ok(securedPrize.mediator_prize_deposited_at);
   const depositEnrollment = await post('/api/draws/' + fixedItemPrizeCampaign.id + '/enroll', {}, player);
   assert.equal(depositEnrollment.status, 200, 'enrollment opens after exact item deposit verification');
+
+  const fixedPrizeCancellation = await post('/api/draws/' + fixedItemPrizeCampaign.id + '/cancel', { note: 'Return the secured item prize deposit.' }, host);
+  assert.equal(fixedPrizeCancellation.status, 200);
+  const fixedPrizeCancellationResult = await fixedPrizeCancellation.json();
+  assert.equal(fixedPrizeCancellationResult.refundsQueued, 1, 'mediator-held host item prizes are queued for return');
+  const { rows: [mediatorReturnTask] } = await postgres.query(
+    'SELECT sender_player_id, refund_from_player_id, refund_token, kind, assets FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
+    [fixedItemPrizeCampaign.id],
+  );
+  assert.equal(mediatorReturnTask.sender_player_id, 1);
+  assert.equal(mediatorReturnTask.refund_from_player_id, 4317919);
+  assert.equal(mediatorReturnTask.kind, 'item');
+  mediatorPrizeReturnToken = mediatorReturnTask.refund_token;
+  assert.match(mediatorPrizeReturnToken, /^RF-[A-F0-9]{20}$/);
+  const mediatorReturnVerification = await handlerForMediator.processRefundVerifications();
+  assert.equal(mediatorReturnVerification.verified, 1, 'host incoming Torn logs verify the mediator return');
 
   const cashOnlyResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Cash-only unchanged route', description: '',
