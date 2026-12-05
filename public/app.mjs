@@ -524,31 +524,37 @@ async function showCampaignDetails(draw, trigger) {
         }
       }
       for (const winner of data.winners) {
+        const verified = Boolean(winner.prize_verified_at);
         const item = detailItem(winners,
           `#${winner.prize_rank} · ${winner.player_name} [${winner.player_id}] · ${winner.quantity} ${winner.prize_item}`,
-          winner.paid_at ? 'Prize sent · ' + (winner.payment_reference ?? '') : 'Prize not yet marked as sent');
-        if (data.isHost && winner.paid_at == null) {
-          const mark = element('button', 'Mark prize sent');
-          mark.className = 'secondary';
-          mark.onclick = () => {
-            const reference = window.prompt('Enter the Torn prize transfer reference:');
-            if (reference === null) return;
-            void act(mark, async () => {
-              await request('/api/draws/' + draw.id + '/winners/' + winner.prize_rank + '/paid', { reference });
-              await showCampaignDetails(draw, trigger);
-            });
+          verified ? 'Prize delivery verified from Torn logs' : 'Awaiting Torn log verification');
+        if (data.isHost && winner.prize_token) {
+          const tokenLabel = element('strong', 'Prize message token');
+          const token = element('code', winner.prize_token);
+          token.className = 'campaign-entry-token';
+          const copyToken = element('button', 'Copy prize token');
+          copyToken.className = 'secondary';
+          copyToken.type = 'button';
+          copyToken.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(winner.prize_token);
+              copyToken.textContent = 'Copied!';
+            } catch {
+              token.classList.add('campaign-entry-token-selectable');
+              status('Select and copy the prize token shown above.');
+            }
           };
-          item.append(mark);
-        } else if (String(winner.player_id) === String(currentViewer?.id) && winner.paid_at && !winner.received_at) {
-          const confirm = element('button', 'Confirm prize received');
-          confirm.className = 'primary';
-          confirm.onclick = () => act(confirm, async () => {
-            await request('/api/draws/' + draw.id + '/winners/' + winner.prize_rank + '/received', {});
-            await showCampaignDetails(draw, trigger);
-          });
-          item.append(confirm);
-        } else if (winner.received_at) {
-          item.append(element('p', 'Winner confirmed receipt.'));
+          item.append(tokenLabel, token, copyToken);
+          item.append(element('p', 'Send the exact prize to this winner in Torn and include this token in the transfer message. Delivery is marked complete only when the winner’s incoming Torn log matches this token, your player ID, and the exact prize asset and quantity.'));
+          if (verified && winner.prize_received_log_id) {
+            item.append(element('p', 'Verified incoming Torn log: ' + winner.prize_received_log_id));
+          }
+        } else if (String(winner.player_id) === String(currentViewer?.id)) {
+          item.append(element('p', verified
+            ? 'Your incoming Torn transfer log verified delivery of this prize.'
+            : 'Prize delivery is awaiting verification from your incoming Torn logs. Sign in with your Torn account and keep your API key connected so the app can verify receipt automatically.'));
+        } else if (!data.isHost && verified) {
+          item.append(element('p', 'Prize delivery verified.'));
         }
         if (data.isHost && campaign.reveal_at && Number(campaign.reveal_at) <= Date.now()) {
           const correct = element('button', 'Correct display name');
