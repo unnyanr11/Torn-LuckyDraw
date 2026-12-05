@@ -383,7 +383,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   transferLogs = [{
     id: 'verified-refund-transfer', timestamp: Math.floor(Date.now() / 1000),
     details: { title: 'Item receive' },
-    data: { sender: 1, items: [{ id: 206, qty: 10 }], message: 'Refund ' + cancellationTokens.refund_token },
+    data: { sender: 1, items: [{ id: 206, qty: 20 }], message: 'Refund ' + cancellationTokens.refund_token },
   }];
   const refundVerification = await post(
     '/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/verify', {}, player,
@@ -410,7 +410,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     'SELECT refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1', [cancellationCampaign.id],
   );
   assert.ok(retainedRefundTask.refunded_at);
-  assert.equal(retainedRefundTask.refund_reference, 'CANCEL-REFUND-001');
+  assert.equal(retainedRefundTask.refund_reference, 'verified-refund-transfer');
 
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
