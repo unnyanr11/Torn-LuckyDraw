@@ -5,7 +5,29 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { createApp, verifyTornIdentity } from './server.mjs';
 import { drawInvitation, drawInvitationLink } from './public/draw-invitation.mjs';
-import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
+import { choosePrizeWinners, finalizeTransferCampaign } from './lucky-draw-engine.mjs';
+
+test('seeded winner selection is reproducible and never awards multiple tiers to one player', () => {
+  const players = [
+    { player_id: 11, player_name: 'One' },
+    { player_id: 22, player_name: 'Two' },
+    { player_id: 33, player_name: 'Three' },
+    { player_id: 44, player_name: 'Four' },
+  ];
+  const prizes = [
+    { quantity: 1, item: 'Xanax' },
+    { quantity: 2, item: 'Xanax' },
+    { quantity: 3, item: 'Xanax' },
+  ];
+  const seed = 'a'.repeat(64);
+  const first = choosePrizeWinners(players, prizes, 'fixed', 0, 'Cash', seed);
+  const second = choosePrizeWinners(players, prizes, 'fixed', 0, 'Cash', seed);
+  assert.deepEqual(first, second);
+  assert.equal(first.length, 3);
+  assert.equal(new Set(first.map(winner => winner.player_id)).size, 3);
+  assert.deepEqual(first.map(winner => winner.prize_rank), [1, 2, 3]);
+  assert.deepEqual(first.map(winner => winner.quantity), [1, 2, 3]);
+});
 
 test('Torn identity verification checks the player against the key owner', async () => {
   const key = 'abcd1234abcd1234';
