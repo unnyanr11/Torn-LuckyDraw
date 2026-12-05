@@ -194,6 +194,10 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   assert.equal(markedRefund.refund_reference, 'TORN-REFUND-001');
   assert.ok(markedRefund.refunded_at);
+  const hostRefundDetails = await (await fetch(base + '/api/draws/' + insufficientCampaign.id, { headers: { cookie: host } })).json();
+  const playerRefundDetails = await (await fetch(base + '/api/draws/' + insufficientCampaign.id, { headers: { cookie: player } })).json();
+  assert.match(hostRefundDetails.refunds[0].refund_token, /^RF-[A-F0-9]{20}$/);
+  assert.equal(playerRefundDetails.refunds.length, 0);
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
