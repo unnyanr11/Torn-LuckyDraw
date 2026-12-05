@@ -795,26 +795,54 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         if (note.length < 3 || note.length > 2000) throw new RequestError(400, 'Give a cancellation reason (3–2,000 characters).');
         await db.transaction(async tx => {
           const { rows: [campaign] } = await tx.query(
-            'SELECT creator_id, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            'SELECT creator_id, drawn_at, cancelled_at, entry_mode, entry_item, entry_item_id FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
             [cancelMatch[1]],
           );
           if (!campaign) throw new RequestError(404, 'Campaign not found.');
           if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can cancel this campaign.');
           if (campaign.drawn_at !== null || campaign.cancelled_at !== null) throw new RequestError(409, 'The campaign is already final.');
           await tx.query(
-            'UPDATE torn_lucky_draw.campaigns SET cancelled_at = $2, cancellation_reason = $3 WHERE id = $1',
+            'UPDATE torn_lucky_draw.campaigns SET cancelled_at = $2, cancellation_reason = $3, paused_at = NULL WHERE id = $1',
             [cancelMatch[1], now, note],
           );
-          const { rows: receipts } = await tx.query(
-            "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $2 WHERE campaign_id = $1 AND state IN ('counted', 'pending', 'awaiting_eligibility') RETURNING *",
-            [cancelMatch[1], 'Campaign cancelled: ' + note],
-          );
-          for (const receipt of receipts) {
-            await tx.query(`
-              INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
-              VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-            `, [cancelMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Campaign cancelled: ' + note]);
+          const cancellationReason = 'Campaign cancelled: ' + note;
+          // Current direct-verification flow stores derived submissions, not raw receipt logs.
+          // Create refund tasks from those verified records so cancellation still covers entrants.
+          if (campaign.entry_mode === 'transfer') {
+            const { rows: submissions } = await tx.query(
+              "SELECT id, player_id, quantity FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved' AND refunded_at IS NULL",
+              [cancelMatch[1]],
+            );
+            for (const submission of submissions) {
+              const assets = campaign.entry_item_id == null
+                ? [{ quantity: submission.quantity }]
+                : [{ item_id: campaign.entry_item_id, quantity: submission.quantity }];
+              await tx.query(`
+                INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
+                VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
+              `, [cancelMatch[1], 'submission-' + submission.id, submission.player_id,
+                campaign.entry_item_id == null ? 'money' : 'item', JSON.stringify(assets), cancellationReason]);
+            }
+            // Retain compatibility with any unresolved legacy receipts from before direct verification.
+            const { rows: receipts } = await tx.query(
+              "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $2 WHERE campaign_id = $1 AND state IN ('counted', 'pending', 'awaiting_eligibility') RETURNING *",
+              [cancelMatch[1], cancellationReason],
+            );
+            for (const receipt of receipts) {
+              await tx.query(`
+                INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
+                VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
+              `, [cancelMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), cancellationReason]);
+            }
           }
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [cancelMatch[1], viewer.id, 'campaign_cancelled', 'public', JSON.stringify({ reason: note }), now],
+          );
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) SELECT gen_random_uuid(), player_id, $1, $2, $3, $4, $5 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+            [cancelMatch[1], 'campaign_cancelled', 'Campaign cancelled', 'The host cancelled this campaign. ' + note, now],
+          );
         });
         return send(200, { cancelled: true });
       }
