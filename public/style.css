@@ -526,3 +526,30 @@ dialog form button { justify-self: start; }
 .admin-investigation-form { display:grid; gap:8px; }
 .admin-investigation-form textarea { min-height:72px; }
 .admin-investigation-form input, .admin-investigation-form textarea { width:100%; }
+
+
+.mediator-inventory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+  margin: 12px 0 24px;
+}
+.mediator-inventory-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border, #34443d);
+  border-radius: 12px;
+  background: var(--surface, rgba(255,255,255,.025));
+}
+.mediator-inventory-card h4 { margin: 0 0 10px; }
+.mediator-inventory-remaining { font-weight: 700; color: #9cf0bd; }
+.mediator-inventory-deficit { font-weight: 700; color: #ff9c9c; }
+.mediator-inventory-breakdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 12px;
+  margin: 10px 0 0;
+}
+.mediator-inventory-breakdown dt,
+.mediator-inventory-breakdown dd { margin: 0; }
+.mediator-inventory-breakdown dd { text-align: right; font-variant-numeric: tabular-nums; }
