@@ -513,7 +513,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                    'received'::text AS bucket
               FROM torn_lucky_draw.receipts r
               JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
-              JOIN torn_lucky_draw.sync_state s ON s.campaign_id = c.id AND s.owner_player_id = 4317919
               CROSS JOIN LATERAL jsonb_array_elements(r.assets) AS asset(value)
              WHERE c.mediator_enabled = true
                AND lower(coalesce(c.entry_item, '')) <> 'cash'
@@ -645,7 +644,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                      'Verified item entry transfer'::text AS details
                 FROM torn_lucky_draw.receipts r
                 JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
-                JOIN torn_lucky_draw.sync_state s ON s.campaign_id = c.id AND s.owner_player_id = 4317919
                 CROSS JOIN LATERAL jsonb_array_elements(r.assets) AS asset(value)
                WHERE c.mediator_enabled = true AND lower(coalesce(c.entry_item, '')) <> 'cash'
                  AND r.kind = 'item' AND r.state = 'counted'
