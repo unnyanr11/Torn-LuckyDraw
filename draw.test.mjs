@@ -39,6 +39,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/016_host_feedback_and_disputes.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/017_host_dispute_moderation_audit.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/018_host_dispute_investigation_timeline.sql', import.meta.url), 'utf8'));
+  await postgres.exec('CREATE SCHEMA storage; CREATE TABLE storage.buckets (id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL DEFAULT false, file_size_limit bigint, allowed_mime_types text[]);');
   await postgres.exec(readFileSync(new URL('./database/019_private_dispute_evidence_storage.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
