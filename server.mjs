@@ -467,20 +467,20 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                  (SELECT count(*)::integer FROM torn_lucky_draw.receipts r WHERE r.campaign_id = c.id) AS entry_receipts,
                  (SELECT coalesce(jsonb_agg(jsonb_build_object('item_id', inventory.item_id, 'quantity', inventory.quantity)), '[]'::jsonb)
                     FROM (
-                      SELECT (asset->>'item_id')::bigint AS item_id, sum((asset->>'quantity')::bigint)::bigint AS quantity
+                      SELECT (entry_asset.value->>'item_id')::bigint AS item_id, sum((entry_asset.value->>'quantity')::bigint)::bigint AS quantity
                         FROM torn_lucky_draw.receipts r
-                        CROSS JOIN LATERAL jsonb_array_elements(r.assets) AS asset
+                        CROSS JOIN LATERAL jsonb_array_elements(r.assets) AS entry_asset(value)
                        WHERE r.campaign_id = c.id AND r.kind = 'item' AND r.state = 'counted'
-                       GROUP BY (asset->>'item_id')::bigint
+                       GROUP BY (entry_asset.value->>'item_id')::bigint
                     ) inventory) AS entry_inventory,
                  (SELECT count(*)::integer FROM torn_lucky_draw.mediator_deposits d WHERE d.campaign_id = c.id) AS prize_deposit_logs,
                  (SELECT coalesce(jsonb_agg(jsonb_build_object('item_id', inventory.item_id, 'quantity', inventory.quantity)), '[]'::jsonb)
                     FROM (
-                      SELECT (asset->>'item_id')::bigint AS item_id, sum((asset->>'quantity')::bigint)::bigint AS quantity
+                      SELECT (deposit_asset.value->>'item_id')::bigint AS item_id, sum((deposit_asset.value->>'quantity')::bigint)::bigint AS quantity
                         FROM torn_lucky_draw.mediator_deposits d
-                        CROSS JOIN LATERAL jsonb_array_elements(d.assets) AS asset
+                        CROSS JOIN LATERAL jsonb_array_elements(d.assets) AS deposit_asset(value)
                        WHERE d.campaign_id = c.id
-                       GROUP BY (asset->>'item_id')::bigint
+                       GROUP BY (deposit_asset.value->>'item_id')::bigint
                     ) inventory) AS prize_deposit_inventory,
                  (SELECT count(*)::integer FROM torn_lucky_draw.refund_tasks r WHERE r.campaign_id = c.id AND r.refund_verified_at IS NULL AND coalesce(r.refund_from_player_id, c.creator_id) = 4317919) AS pending_mediator_refunds,
                  (SELECT count(*)::integer FROM torn_lucky_draw.winners w WHERE w.campaign_id = c.id AND lower(w.prize_item) <> 'cash' AND w.prize_verified_at IS NULL) AS pending_item_prizes
