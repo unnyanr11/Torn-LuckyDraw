@@ -386,10 +386,62 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       }
 
       const adminDisputesPath = '/api/admin/host-disputes';
-      if ((req.method === 'GET' && pathname === adminDisputesPath) ||
-          (req.method === 'POST' && /^\/api\/admin\/host-disputes\/[0-9a-f-]{36}\/review$/i.test(pathname))) {
+      if ((req.method === 'GET' && (pathname === adminDisputesPath || /^\/api\/admin\/host-disputes\/[0-9a-f-]{36}\/activity$/i.test(pathname))) ||
+          (req.method === 'POST' && /^\/api\/admin\/host-disputes\/[0-9a-f-]{36}\/(?:review|activity)$/i.test(pathname))) {
         stage = 'admin_host_disputes';
         if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'Administrator access required.');
+        const activityMatch = /^\/api\/admin\/host-disputes\/([0-9a-f-]{36})\/activity$/i.exec(pathname);
+        if (activityMatch && req.method === 'GET') {
+          const { rows: [exists] } = await db.query('SELECT id FROM torn_lucky_draw.host_disputes WHERE id = $1', [activityMatch[1]]);
+          if (!exists) throw new RequestError(404, 'Dispute not found.');
+          const { rows } = await db.query(`
+            SELECT a.id, a.event_type, a.note, a.evidence_label, a.evidence_url,
+                   a.previous_status, a.new_status, a.created_at,
+                   a.actor_id, coalesce(u.player_name, 'Administrator') AS actor_name
+              FROM torn_lucky_draw.host_dispute_activity a
+              LEFT JOIN torn_lucky_draw.accounts u ON u.player_id = a.actor_id
+             WHERE a.dispute_id = $1
+             ORDER BY a.created_at, a.id
+          `, [activityMatch[1]]);
+          return send(200, { activity: rows });
+        }
+        if (activityMatch && req.method === 'POST') {
+          const body = await readJson(req);
+          const note = typeof body.note === 'string' ? body.note.trim() : '';
+          const label = typeof body.evidenceLabel === 'string' ? body.evidenceLabel.trim() : '';
+          const rawUrl = typeof body.evidenceUrl === 'string' ? body.evidenceUrl.trim() : '';
+          if (note && (note.length < 1 || note.length > 4000)) throw new RequestError(400, 'Investigation notes must be 1–4000 characters.');
+          if (rawUrl) {
+            let parsed;
+            try { parsed = new URL(rawUrl); } catch { throw new RequestError(400, 'Enter a valid evidence URL.'); }
+            if (parsed.protocol !== 'https:' || parsed.username || parsed.password || rawUrl.length > 2048) {
+              throw new RequestError(400, 'Evidence links must be HTTPS URLs without embedded credentials.');
+            }
+            if (!label || label.length > 160) throw new RequestError(400, 'Give the evidence link a title of up to 160 characters.');
+          }
+          if (!note && !rawUrl) throw new RequestError(400, 'Add an investigation note or an evidence link.');
+          const { rows: [exists] } = await db.query('SELECT id FROM torn_lucky_draw.host_disputes WHERE id = $1', [activityMatch[1]]);
+          if (!exists) throw new RequestError(404, 'Dispute not found.');
+          const created = [];
+          if (note) {
+            const { rows: [entry] } = await db.query(`
+              INSERT INTO torn_lucky_draw.host_dispute_activity (dispute_id, actor_id, event_type, note)
+              VALUES ($1, $2, 'investigation_note', $3)
+              RETURNING id, event_type, note, created_at
+            `, [activityMatch[1], viewer.id, note]);
+            created.push(entry);
+          }
+          if (rawUrl) {
+            const { rows: [entry] } = await db.query(`
+              INSERT INTO torn_lucky_draw.host_dispute_activity
+                (dispute_id, actor_id, event_type, evidence_label, evidence_url)
+              VALUES ($1, $2, 'evidence_added', $3, $4)
+              RETURNING id, event_type, evidence_label, evidence_url, created_at
+            `, [activityMatch[1], viewer.id, label, rawUrl]);
+            created.push(entry);
+          }
+          return send(201, { activity: created });
+        }
         if (req.method === 'GET') {
           const statusFilter = url.searchParams.get('status') ?? 'all';
           if (!['all', 'open', 'under_review', 'substantiated', 'unsubstantiated'].includes(statusFilter)) {
@@ -420,10 +472,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         if (note.length > 2000) throw new RequestError(400, 'Moderator note must be 2000 characters or fewer.');
         const { rows: [updated] } = await db.transaction(async tx => {
           const { rows: [existing] } = await tx.query(
-            'SELECT id FROM torn_lucky_draw.host_disputes WHERE id = $1 FOR UPDATE', [match[1]],
+            'SELECT id, status FROM torn_lucky_draw.host_disputes WHERE id = $1 FOR UPDATE', [match[1]],
           );
           if (!existing) throw new RequestError(404, 'Dispute not found.');
-          return tx.query(`
+          const result = await tx.query(`
             UPDATE torn_lucky_draw.host_disputes
                SET status = $2, admin_note = $3,
                    reviewed_at = CASE WHEN $2 = 'under_review' THEN NULL ELSE now() END,
@@ -431,6 +483,14 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
              WHERE id = $1
              RETURNING id, status, reviewed_at, reviewed_by
           `, [match[1], status, note, viewer.id]);
+          if (existing.status !== status) {
+            await tx.query(`
+              INSERT INTO torn_lucky_draw.host_dispute_activity
+                (dispute_id, actor_id, event_type, previous_status, new_status)
+              VALUES ($1, $2, 'status_changed', $3, $4)
+            `, [match[1], viewer.id, existing.status, status]);
+          }
+          return result;
         });
         return send(200, { dispute: updated });
       }
