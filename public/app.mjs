@@ -161,6 +161,77 @@ async function loadAdminDisputes() {
     root.replaceChildren(element('p', error.message));
   }
 }
+$('open-admin-mediator').addEventListener('click', () => { void loadAdminMediator(); });
+$('close-admin-mediator').addEventListener('click', () => $('admin-mediator-dialog').close());
+async function loadAdminMediator() {
+  if (!currentIsAdmin) return;
+  const root = $('admin-mediator-list');
+  const statusNode = $('admin-mediator-status');
+  root.replaceChildren(element('p', 'Loading mediator campaigns…'));
+  if (!$('admin-mediator-dialog').open) $('admin-mediator-dialog').showModal();
+  try {
+    const data = await request('/api/admin/mediator/campaigns');
+    root.replaceChildren();
+    statusNode.textContent = data.mediator?.key_connected
+      ? 'Mediator account: ' + data.mediator.player_name + ' [4317919] · Torn key connected'
+      : 'Unnyan must sign in with his Torn API key before item log synchronization can work.';
+    if (!data.campaigns.length) root.append(element('p', 'No item-based campaigns are currently using the mediator.'));
+    for (const campaign of data.campaigns) {
+      const card = element('article', '');
+      card.className = 'admin-dispute-card admin-mediator-card';
+      card.append(element('h3', campaign.title),
+        element('p', 'Host: ' + (campaign.host_name || 'Torn player') + ' [ ' + campaign.creator_id + ' ]'),
+        element('p', 'Entry asset: ' + campaign.entry_item + ' · Entry log owner: Torn #' + campaign.entry_log_owner_id),
+        element('p', 'Saved entry logs: ' + campaign.entry_receipts + ' · Prize deposit logs: ' + campaign.prize_deposit_logs),
+        element('p', 'Pending mediator refunds: ' + campaign.pending_mediator_refunds + ' · Pending item prizes: ' + campaign.pending_item_prizes));
+      const state = campaign.mediator_prize_status || 'not_required';
+      card.append(element('p', 'Fixed item prize deposit: ' + state.replaceAll('_', ' ')));
+      if (Array.isArray(campaign.mediator_prize_requirements) && campaign.mediator_prize_requirements.length) {
+        const requirements = element('ul', '');
+        requirements.className = 'detail-bullet-list';
+        for (const item of campaign.mediator_prize_requirements) {
+          requirements.append(element('li', item.quantity + ' × ' + item.item + ' (item #' + item.item_id + ')'));
+        }
+        card.append(requirements);
+      }
+      if (state === 'awaiting_deposit' && campaign.mediator_prize_token) {
+        const token = element('code', campaign.mediator_prize_token);
+        token.className = 'campaign-entry-token';
+        const copy = element('button', 'Copy host deposit token');
+        copy.type = 'button'; copy.className = 'secondary';
+        copy.onclick = async () => {
+          try { await navigator.clipboard.writeText(campaign.mediator_prize_token); copy.textContent = 'Copied!'; }
+          catch { token.classList.add('campaign-entry-token-selectable'); statusNode.textContent = 'Select and copy the deposit token.'; }
+        };
+        card.append(element('strong', 'Host deposit message token'), token, copy,
+          element('p', 'The host must send the exact listed item quantities to Unnyan [4317919] and include this token. The campaign cannot accept entries until the incoming Torn log confirms the complete deposit.'));
+      }
+      if (campaign.mediator_prize_deposited_at) card.append(element('p', 'Deposit verified: ' + displayDate(campaign.mediator_prize_deposited_at)));
+      if (campaign.entry_sync_error || campaign.mediator_sync_error) card.append(element('p', 'Sync warning: ' + (campaign.entry_sync_error || campaign.mediator_sync_error)));
+      const actions = element('div', '');
+      actions.className = 'form-actions';
+      const sync = element('button', 'Sync mediator logs');
+      sync.type = 'button'; sync.className = 'secondary';
+      sync.onclick = () => act(sync, async () => {
+        const result = await request('/api/admin/mediator/campaigns/' + encodeURIComponent(campaign.id) + '/sync', {});
+        statusNode.textContent = 'Sync complete · ' + (result.entries?.matched ?? 0) + ' entry transfer(s) checked · fixed prize deposit: ' + (result.prizeDeposit?.status || 'not required');
+        await loadAdminMediator();
+        await refresh();
+      }, message => { statusNode.textContent = message; });
+      const open = element('button', 'Open campaign');
+      open.type = 'button'; open.className = 'secondary';
+      open.onclick = () => {
+        $('admin-mediator-dialog').close();
+        void showCampaignDetails({ id: campaign.id }, open);
+      };
+      actions.append(sync, open);
+      card.append(actions);
+      root.append(card);
+    }
+  } catch (error) {
+    root.replaceChildren(element('p', error.message));
+  }
+}
 $('open-notifications').addEventListener('click', () => { void loadNotifications(true); });
 $('close-host-profile').addEventListener('click', () => $('host-profile-dialog').close());
 $('close-notifications').addEventListener('click', () => notificationsDialog.close());
@@ -859,7 +930,7 @@ async function showCampaignDetails(draw, trigger) {
 
 async function refresh() {
   const requested = ++revision;
-  const { viewer, isAdmin, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');\n  currentIsAdmin = Boolean(isAdmin);\n  $('open-admin-disputes').hidden = !currentIsAdmin;
+  const { viewer, isAdmin, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');\n  currentIsAdmin = Boolean(isAdmin);\n  $('open-admin-disputes').hidden = !currentIsAdmin;\n  $('open-admin-mediator').hidden = !currentIsAdmin;
   if (requested !== revision) return;
   const previousViewerId = currentViewer?.id == null ? null : String(currentViewer.id);
   const nextViewerId = viewer?.id == null ? null : String(viewer.id);
