@@ -854,7 +854,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       if (cancelMatch) {
         const note = typeof body.note === 'string' ? body.note.trim() : '';
         if (note.length < 3 || note.length > 2000) throw new RequestError(400, 'Give a cancellation reason (3–2,000 characters).');
-        await db.transaction(async tx => {
+        const cancellation = await db.transaction(async tx => {
           const { rows: [campaign] } = await tx.query(
             'SELECT creator_id, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
             [cancelMatch[1]],
@@ -870,14 +870,38 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $2 WHERE campaign_id = $1 AND state IN ('counted', 'pending', 'awaiting_eligibility') RETURNING *",
             [cancelMatch[1], 'Campaign cancelled: ' + note],
           );
+          let refundsQueued = 0;
           for (const receipt of receipts) {
-            await tx.query(`
+            const result = await tx.query(`
               INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
               VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
             `, [cancelMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Campaign cancelled: ' + note]);
+            refundsQueued += result.rowCount ?? 0;
           }
+          const { rows: participants } = await tx.query(`
+            SELECT DISTINCT participant.player_id
+              FROM (
+                SELECT player_id FROM torn_lucky_draw.entries WHERE campaign_id = $1
+                UNION SELECT player_id FROM torn_lucky_draw.enrollments WHERE campaign_id = $1
+                UNION SELECT player_id FROM torn_lucky_draw.submissions WHERE campaign_id = $1
+                UNION SELECT sender_player_id AS player_id FROM torn_lucky_draw.receipts WHERE campaign_id = $1
+              ) participant
+              JOIN torn_lucky_draw.accounts a ON a.player_id = participant.player_id
+          `, [cancelMatch[1]]);
+          const message = 'This campaign was cancelled by its host. If you sent a transfer that is due for refund, the host has a refund task. Open the campaign to follow its refund status; completion is confirmed only from your incoming Torn logs.';
+          for (const participant of participants) {
+            await tx.query(
+              'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+              [randomUUID(), participant.player_id, cancelMatch[1], 'campaign_cancelled', 'Campaign cancelled', message, now],
+            );
+          }
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [cancelMatch[1], viewer.id, 'campaign_cancelled', 'public', JSON.stringify({ reason: note, refunds_queued: refundsQueued }), now],
+          );
+          return { refundsQueued, participantsNotified: participants.length };
         });
-        return send(200, { cancelled: true });
+        return send(200, { cancelled: true, ...cancellation });
       }
 
       const nameMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/name$/.exec(pathname);
