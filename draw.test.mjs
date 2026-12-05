@@ -120,6 +120,12 @@ test('free entries are durable across sessions and the scheduled result is publi
   refundToken = transferCampaign.refundToken;
   assert.match(refundToken, /^RF-[A-F0-9]{20}$/);
   assert.match(transferCampaign.entryToken, /^TH-[A-F0-9]{20}$/);
+  const hostCampaignDetails = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: host } }).then(response => response.json());
+  assert.equal(hostCampaignDetails.refundToken, refundToken);
+  assert.equal(hostCampaignDetails.campaign.refund_token, undefined);
+  const participantCampaignDetails = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } }).then(response => response.json());
+  assert.equal(participantCampaignDetails.refundToken, null);
+  assert.equal(participantCampaignDetails.campaign.refund_token, undefined);
   const { rows: [storedTransfer] } = await postgres.query(
     'SELECT entry_mode, closes_at, entry_token, entry_item_id, minimum_entries, reveal_delay_hours FROM torn_lucky_draw.campaigns WHERE id = $1',
     [transferCampaign.id],
