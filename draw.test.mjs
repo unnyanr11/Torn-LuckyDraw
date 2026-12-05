@@ -50,6 +50,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/025_query_performance_indexes.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/026_append_only_inventory_movements.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/027_refine_query_indexes.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/028_prevent_duplicate_torn_transfer_logs.sql', import.meta.url), 'utf8'));
   const { rows: refinedIndexes } = await postgres.query("SELECT indexname FROM pg_indexes WHERE schemaname = 'torn_lucky_draw'");
   for (const indexName of ['lucky_draw_host_dispute_activity_actor', 'lucky_draw_host_disputes_reporter', 'lucky_draw_host_disputes_reviewed_by', 'lucky_draw_host_feedback_reporter']) {
     assert.ok(refinedIndexes.some(index => index.indexname === indexName), 'foreign-key index exists: ' + indexName);
@@ -316,6 +317,16 @@ test('free entries are durable across sessions and the scheduled result is publi
     item.transaction_id === 'mediator-deposit-1' &&
     Number(item.quantity) === 2
   ), 'verified mediator prize deposit appears with its Torn log ID and quantity');
+  await assert.rejects(
+    postgres.query(`
+      INSERT INTO torn_lucky_draw.receipts
+        (campaign_id, log_id, sender_player_id, received_at, kind, assets, message)
+      VALUES ($1, 'mediator-deposit-1', 1, $2, 'item', $3, 'duplicate transfer')
+    `, [fixedItemPrizeCampaign.id, Date.now(), JSON.stringify([{ item_id: 206, quantity: 2 }])]),
+    /already been recorded/,
+    'one Torn log cannot be recorded as both an entry receipt and mediator prize deposit',
+  );
+
   const historyUrl = base + '/api/admin/mediator/inventory-history?limit=1&offset=0&type=received_prize_deposit';
   const historyPage = await fetch(historyUrl, { headers: { cookie: unnyanAdmin } });
   assert.equal(historyPage.status, 200);
