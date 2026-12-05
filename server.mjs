@@ -204,7 +204,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             (SELECT count(*) FROM torn_lucky_draw.entries WHERE campaign_id = $1)::integer AS entry_count,
             (SELECT count(*) FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved')::integer AS verified_entries,
             (SELECT count(*) FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state = 'awaiting_eligibility')::integer AS pending_entries,
-            (SELECT count(*) FROM torn_lucky_draw.enrollments WHERE campaign_id = $1)::integer AS participant_count,
+            (SELECT count(DISTINCT player_id) FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved')::integer AS participant_count,
             (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.drawn_at IS NOT NULL)::integer AS host_completed_campaigns,
             (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.cancelled_at IS NOT NULL)::integer AS host_cancelled_campaigns
           FROM torn_lucky_draw.campaigns c WHERE c.id = $1
@@ -600,40 +600,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           );
         });
         return send(201, { id, entryToken });
-      }
-
-      const enrollMatch = /^\/api\/draws\/([a-f0-9-]{36})\/enroll$/.exec(pathname);
-      if (enrollMatch) {
-        stage = 'campaign_enroll';
-        const { rows: [campaign] } = await db.query(
-          'SELECT * FROM torn_lucky_draw.campaigns WHERE id = $1',
-          [enrollMatch[1]],
-        );
-        if (!campaign) throw new RequestError(404, 'Campaign not found.');
-        if (campaign.entry_mode !== 'transfer') throw new RequestError(400, 'Only transfer campaigns use enrollment.');
-        if (String(campaign.creator_id) === String(viewer.id)) throw new RequestError(403, 'Hosts cannot enroll in their own campaigns.');
-        if (campaign.paused_at != null) throw new RequestError(409, 'This campaign is temporarily paused by its host.');
-        if (campaign.cancelled_at !== null || campaign.drawn_at !== null || (campaign.closes_at !== null && Number(campaign.closes_at) <= now)) {
-          throw new RequestError(409, 'Enrollment is closed.');
-        }
-        const eligibility = await checkCampaignEligibility({
-          database: db, campaign, playerId: viewer.id, credentialSecret, torn,
-        });
-        if (!eligibility.eligible) throw new RequestError(403, eligibility.reason);
-        await db.query(`
-          INSERT INTO torn_lucky_draw.enrollments (
-            campaign_id, player_id, player_name, enrolled_at, verified_level, verified_faction_id
-          ) VALUES ($1, $2, $3, $4, $5, $6)
-          ON CONFLICT (campaign_id, player_id) DO UPDATE SET
-            player_name = EXCLUDED.player_name,
-            verified_level = EXCLUDED.verified_level,
-            verified_faction_id = EXCLUDED.verified_faction_id
-        `, [campaign.id, viewer.id, viewer.name, now, eligibility.level, eligibility.factionId]);
-        await db.query(
-          'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
-          [campaign.id, viewer.id, 'player_enrolled', 'participant', JSON.stringify({ playerName: viewer.name }), now],
-        );
-        return send(200, { enrolled: true, entryToken: campaign.entry_token });
       }
 
       const overrideMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/override$/.exec(pathname);
