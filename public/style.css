@@ -501,3 +501,8 @@ dialog form button { justify-self: start; }
   .host-campaign-row { grid-template-columns: 1fr; }
   .host-campaign-row button { grid-column: 1; grid-row: auto; justify-self: start; }
 }
+
+
+/* Private host feedback and dispute forms */
+#host-feedback-dialog, #host-dispute-dialog { width: min(92vw, 560px); max-height: 88vh; overflow: auto; }
+#host-feedback-dialog form, #host-dispute-dialog form { display: grid; gap: .9rem; }
