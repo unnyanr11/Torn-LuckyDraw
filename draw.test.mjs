@@ -217,6 +217,39 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   assert.equal(markedRefund.refund_reference, 'TORN-REFUND-001');
   assert.ok(markedRefund.refunded_at);
+  const cancellationCampaignResponse = await post('/api/draws', {
+    entryMode: 'transfer', title: 'Cancellation refund test', description: 'Verified entrant refund',
+    audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
+    prizeMode: 'pool', prizes: [{ percentage: 45 }],
+    depositMode: 'fixed', minimumEntries: 1, daysAfterThreshold: 7, revealDelayHours: 48,
+  }, host);
+  assert.equal(cancellationCampaignResponse.status, 201);
+  const cancellationCampaign = await cancellationCampaignResponse.json();
+  const submissionId = '11111111-1111-4111-8111-111111111111';
+  await postgres.query(`
+    INSERT INTO torn_lucky_draw.submissions
+      (id, campaign_id, player_id, player_name, quantity, tickets, transfer_reference, evidence, status, created_at)
+    VALUES ($1, $2, 2, 'Player 2', 20, 1, 'derived-test-reference', 'verified test entry', 'approved', $3)
+  `, [submissionId, cancellationCampaign.id, Date.now()]);
+  const cancelled = await post('/api/draws/' + cancellationCampaign.id + '/cancel', { note: 'Host cancelled for testing.' }, host);
+  assert.equal(cancelled.status, 200);
+  const { rows: [queuedCancellationRefund] } = await postgres.query(
+    'SELECT log_id, sender_player_id, kind, assets FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
+    [cancellationCampaign.id],
+  );
+  assert.equal(queuedCancellationRefund.log_id, 'submission-' + submissionId);
+  assert.equal(queuedCancellationRefund.sender_player_id, 2);
+  assert.equal(queuedCancellationRefund.kind, 'item');
+  assert.equal(JSON.parse(queuedCancellationRefund.assets)[0].item_id, 206);
+  const cancellationRefundMarked = await post('/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/mark', { reference: 'CANCEL-REFUND-001' }, host);
+  assert.equal(cancellationRefundMarked.status, 200);
+  const { rows: [cancelledSubmission] } = await postgres.query(
+    'SELECT refunded_at, refund_reference FROM torn_lucky_draw.submissions WHERE id = $1',
+    [submissionId],
+  );
+  assert.ok(cancelledSubmission.refunded_at);
+  assert.equal(cancelledSubmission.refund_reference, 'CANCEL-REFUND-001');
+
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
