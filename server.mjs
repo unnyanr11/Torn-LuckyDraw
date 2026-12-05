@@ -473,13 +473,13 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const movementType = String(url.searchParams.get('type') ?? 'all');
         const allowedTypes = new Set(['all', 'received_entry', 'received_prize_deposit', 'reserved_for_winner', 'refund_awaiting_verification', 'refund_verified', 'prize_delivered']);
         if (!allowedTypes.has(movementType)) throw new RequestError(400, 'Invalid inventory movement type.');
-        const values = [search ? '%' + search.replace(/[\\%_]/g, '\\      if (req.method === 'GET' && pathname === '/api/admin/mediator/campaigns') {') + '%' : '', movementType];
+        const values = [search ? '%' + search + '%' : '', movementType];
         const where = `
           ($1 = '' OR concat_ws(' ', movement.item_name, movement.item_id::text,
             movement.campaign_title, movement.campaign_id::text, account.player_name,
             movement.counterparty_player_id::text, movement.transaction_id,
             movement.source_transaction_id, movement.status, movement.details,
-            movement.movement_type) ILIKE $1 ESCAPE '\\\\')
+            movement.movement_type) ILIKE $1)
           AND ($2 = 'all' OR movement.movement_type = $2)
         `;
         const { rows: [count] } = await db.query(`
