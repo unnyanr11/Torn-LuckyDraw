@@ -133,7 +133,7 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
     const prizes = Array.isArray(campaign.prizes) ? campaign.prizes : JSON.parse(campaign.prizes ?? '[]');
     if (Number(stats.players) < prizes.length) {
       const reason = 'There were not enough distinct eligible players for every prize tier.';
-      await queueCampaignRefunds(tx, campaignId, reason);
+      await queueCampaignRefunds(tx, campaignId, reason, campaign);
       await tx.query(
         'UPDATE torn_lucky_draw.campaigns SET cancelled_at = $2, cancellation_reason = $3 WHERE id = $1',
         [campaignId, now, reason],
