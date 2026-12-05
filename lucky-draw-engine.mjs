@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { calculatePoolAllocation } from './pool-allocation.mjs';
 
 export function classifyReceivedTransfer({ campaign, receipt, entryItemId = null, alreadyEntered = false, enrolled = true, level = null, factionId = null, pausedAtReceipt = false }) {
   const refund = reason => ({ state: 'refund', reason, tickets: 0, quantity: 0 });
@@ -172,6 +173,27 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
       `, [
         campaignId, winner.prize_rank, winner.player_id, winner.player_name,
         winner.original_player_name, winner.prize_item, winner.quantity, winner.percentage,
+      ]);
+    }
+    // Only cash-denominated pool campaigns have a reliable monetary total.
+    // Item pools continue through the custody ledger and are never market-priced here.
+    if (campaign.prize_mode === 'pool' && String(campaign.entry_item).toLowerCase() === 'cash') {
+      const winnerDistributedValue = winners.reduce((sum, winner) => sum + Number(winner.quantity), 0);
+      const distributionPercentage = prizes.reduce((sum, prize) => sum + Number(prize.percentage || 0), 0);
+      const allocation = calculatePoolAllocation({
+        totalEntryValue: Number(stats.pool),
+        winnerDistributedValue,
+      });
+      await tx.query(`
+        INSERT INTO torn_lucky_draw.pool_allocations (
+          campaign_id, total_entry_value, winner_distributed_value, remaining_value,
+          mediator_share_value, host_share_value, distribution_percentage, calculated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (campaign_id) DO NOTHING
+      `, [
+        campaignId, allocation.totalEntryValue, allocation.winnerDistributedValue,
+        allocation.remainingValue, allocation.mediatorShareValue, allocation.hostShareValue,
+        distributionPercentage, now,
       ]);
     }
     const first = winners[0];
