@@ -601,3 +601,48 @@ dialog form button { justify-self: start; }
   color: #ffaaaa;
   background: #e16b6b12;
 }
+
+
+/* Participant entry history and payout milestones. */
+.submission-status {
+  display: inline-flex;
+  width: fit-content;
+  margin-top: .55rem;
+  padding: .28rem .55rem;
+  border: 1px solid #36b78380;
+  border-radius: 999px;
+  color: #9cf0bd;
+  background: #16a34a16;
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+}
+.submission-status-pending,
+.submission-status-awaiting_eligibility {
+  border-color: #e4b45d80;
+  color: #f5d08b;
+  background: #e4b45d12;
+}
+.submission-status-rejected,
+.submission-status-refund {
+  border-color: #e16b6b80;
+  color: #ffaaaa;
+  background: #e16b6b12;
+}
+.campaign-activity-timeline li {
+  position: relative;
+  padding: .15rem 0 .45rem .35rem;
+}
+.campaign-activity-timeline li p {
+  margin: .3rem 0;
+  color: #c4c7d3;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.notification-item a {
+  width: fit-content;
+  color: #c9bbff;
+  font-weight: 650;
+  text-underline-offset: .2em;
+}
+.notification-item a:hover { color: #e3dbff; }
