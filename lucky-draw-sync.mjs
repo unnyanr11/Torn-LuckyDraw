@@ -379,7 +379,11 @@ export async function syncMediatorPrizeDeposit({ database: db, campaignId, media
     const expectedRows = Array.isArray(prepared.campaign.mediator_prize_requirements)
       ? prepared.campaign.mediator_prize_requirements
       : JSON.parse(prepared.campaign.mediator_prize_requirements ?? '[]');
-    const expected = new Map(expectedRows.map(item => [Number(item.item_id), Number(item.quantity)]));
+    const expected = new Map();
+    for (const item of expectedRows) {
+      const itemId = Number(item.item_id);
+      expected.set(itemId, (expected.get(itemId) ?? 0) + Number(item.quantity));
+    }
     const actual = new Map();
     let unexpectedSender = false;
     for (const deposit of deposits) {
