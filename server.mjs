@@ -510,8 +510,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       const reportReviewMatch = /^\\/api\\/admin\\/reports\\/([a-f0-9-]{36})\\/(\\d+)\\/review$/.exec(pathname);
       if (req.method === 'POST' && reportReviewMatch) {
         if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'This action is restricted to Lucky Draw administrators.');
-        const status = body.status;
-        const note = typeof body.note === 'string' ? body.note.trim() : '';
+        const reviewBody = await readJson(req);
+        const status = reviewBody.status;
+        const note = typeof reviewBody.note === 'string' ? reviewBody.note.trim() : '';
         if (!['reviewed_action', 'reviewed_no_action'].includes(status) || note.length < 5 || note.length > 1000) {
           throw new RequestError(400, 'Choose an outcome and provide a 5–1,000 character review note.');
         }
