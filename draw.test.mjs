@@ -395,6 +395,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   const admin = await login(keyFor(9));
   const adminQueue = await (await fetch(base + adminDisputesPath, { headers: { cookie: admin } })).json();
   assert.equal(adminQueue.disputes.length, 1);
+  assert.equal(adminQueue.evidenceUploadsEnabled, true);
   assert.equal(adminQueue.disputes[0].reporter_id, 2);
   const profileAfterRating = await (await fetch(base + '/api/hosts/1')).json();
   assert.equal(profileAfterRating.stats.averageRating, 4);
