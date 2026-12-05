@@ -38,6 +38,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/015_refund_reminders_and_escalation.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/016_host_feedback_and_disputes.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/017_host_dispute_moderation_audit.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/018_host_dispute_investigation_timeline.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -392,6 +393,23 @@ test('free entries are durable across sessions and the scheduled result is publi
   const { rows: auditedDispute } = await postgres.query('SELECT status, admin_note, reviewed_by, reviewed_at FROM torn_lucky_draw.host_disputes WHERE id = $1', [disputeRows[0].id]);
   assert.deepEqual([auditedDispute[0].status, auditedDispute[0].admin_note, Number(auditedDispute[0].reviewed_by)], ['substantiated', 'Compared the campaign evidence.', 9]);
   assert.ok(auditedDispute[0].reviewed_at);
+  const activityPath = adminDisputesPath + '/' + disputeRows[0].id + '/activity';
+  assert.equal((await fetch(base + activityPath, { headers: { cookie: player } })).status, 403);
+  assert.equal((await post(activityPath, { note: 'Should not be allowed.' }, player)).status, 403);
+  assert.equal((await post(activityPath, { evidenceLabel: 'Proof', evidenceUrl: 'http://example.com' }, admin)).status, 400);
+  const activityWrite = await post(activityPath, {
+    note: 'Checked the transaction log and campaign terms.',
+    evidenceLabel: 'Transaction screenshot',
+    evidenceUrl: 'https://evidence.example/proof/123',
+  }, admin);
+  assert.equal(activityWrite.status, 201);
+  const activityData = await (await fetch(base + activityPath, { headers: { cookie: admin } })).json();
+  assert.deepEqual(activityData.activity.map(event => event.event_type), ['status_changed', 'investigation_note', 'evidence_added']);
+  assert.equal(activityData.activity[0].previous_status, 'open');
+  assert.equal(activityData.activity[0].new_status, 'substantiated');
+  assert.equal(activityData.activity[1].note, 'Checked the transaction log and campaign terms.');
+  assert.equal(activityData.activity[2].evidence_url, 'https://evidence.example/proof/123');
+  assert.ok(activityData.activity.every(event => Number(event.actor_id) === 9));
   const profileAfterReview = await (await fetch(base + '/api/hosts/1')).json();
   assert.equal(profileAfterReview.stats.confirmedDisputes, 1);
 });
