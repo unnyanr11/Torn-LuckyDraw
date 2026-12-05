@@ -798,7 +798,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             ) VALUES ($1, $2, $3, $4, $5, $6, $7)
           `, [overrideMatch[1], Number(overrideMatch[2]), current.player_id, replacementId, reason, viewer.id, now]);
           await tx.query(
-            'UPDATE torn_lucky_draw.winners SET player_id = $3, player_name = $4, original_player_name = $4, payment_reference = NULL, paid_at = NULL, received_at = NULL WHERE campaign_id = $1 AND prize_rank = $2',
+            'UPDATE torn_lucky_draw.winners SET player_id = $3, player_name = $4, original_player_name = $4, prize_token = 'PR-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 20)), prize_verified_at = NULL, prize_received_log_id = NULL, payment_reference = NULL, paid_at = NULL, received_at = NULL WHERE campaign_id = $1 AND prize_rank = $2',
             [overrideMatch[1], Number(overrideMatch[2]), replacementId, candidate.player_name],
           );
           if (Number(overrideMatch[2]) === 1) {
