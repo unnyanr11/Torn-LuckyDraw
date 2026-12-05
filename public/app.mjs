@@ -297,6 +297,31 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
       detailItem(overview, 'Participants', String(campaign.participant_count ?? 0));
     }
     detailItem(overview, campaign.title, campaign.description || 'No description provided.');
+    if (data.isHost && campaign.entry_mode === 'transfer') {
+      const dashboard = detailSection(root, 'Host dashboard');
+      const metrics = element('div', '');
+      metrics.className = 'host-metric-grid';
+      const metric = (label, value, note = '') => {
+        const tile = element('div', '');
+        tile.className = 'host-metric';
+        tile.append(element('span', label), element('strong', value));
+        if (note) tile.append(element('small', note));
+        metrics.append(tile);
+      };
+      metric('Verified players', String(campaign.participant_count ?? 0));
+      metric('Verified entries', String(campaign.verified_entries ?? 0), `Minimum: ${campaign.minimum_entries ?? 0}`);
+      metric('Entry pool', `${Number(campaign.pool_quantity ?? 0).toLocaleString()} ${campaign.entry_item}`);
+      const outstandingRefunds = (data.refunds || []).filter(refund => refund.refunded_at == null).length;
+      metric('Refunds to complete', String(outstandingRefunds));
+      dashboard.append(metrics);
+      const apiStatus = element('div', '');
+      apiStatus.className = 'host-api-status ' + (data.hostApiConnected ? 'is-connected' : 'is-disconnected');
+      apiStatus.append(element('strong', data.hostApiConnected ? 'Torn API key connected' : 'Torn API key not connected'));
+      apiStatus.append(element('p', data.hostApiConnected
+        ? 'Campaign participation checks read the host’s received-transfer logs directly.'
+        : 'Connect the host’s Torn API key to allow participants to verify transfers.'));
+      dashboard.append(apiStatus);
+    }
     if (campaign.entry_mode === 'transfer') {
       detailItem(overview, 'Entry requirement',
         `${campaign.quantity_per_ticket} ${campaign.entry_item} per entry${campaign.deposit_mode === 'range' && campaign.maximum_deposit ? ` (up to ${campaign.maximum_deposit})` : ''}`);
