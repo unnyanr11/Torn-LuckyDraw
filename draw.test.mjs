@@ -197,6 +197,11 @@ test('free entries are durable across sessions and the scheduled result is publi
       (campaign_id, log_id, sender_player_id, received_at, kind, assets, message, state, reason)
     VALUES ($1, 'insufficient-receipt', 2, $2, 'item', $3, 'token', 'counted', 'Verified')
   `, [insufficientCampaign.id, Date.now(), JSON.stringify([{ item_id: 206, quantity: 10 }])]);
+  await postgres.query(`
+    INSERT INTO torn_lucky_draw.submissions
+      (id, campaign_id, player_id, player_name, quantity, tickets, transfer_reference, evidence, status, created_at)
+    VALUES ('22222222-2222-4222-8222-222222222222', $1, 3, 'Player 3', 20, 1, 'verified-derived-entry', 'verified test entry', 'approved', $2)
+  `, [insufficientCampaign.id, Date.now()]);
   await postgres.query('UPDATE torn_lucky_draw.campaigns SET closes_at = $2 WHERE id = $1', [insufficientCampaign.id, Date.now() - 1000]);
   await postgres.query(
     'UPDATE torn_lucky_draw.sync_state SET checked_through = $2, has_more = false WHERE campaign_id = $1',
@@ -204,11 +209,14 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   const insufficientResult = await finalizeTransferCampaign(database, insufficientCampaign.id, Date.now());
   assert.equal(insufficientResult.state, 'insufficient_entries');
-  const { rows: [refundTask] } = await postgres.query(
-    'SELECT log_id, reason FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
+  const { rows: refundTasks } = await postgres.query(
+    'SELECT log_id, reason, sender_player_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id',
     [insufficientCampaign.id],
   );
-  assert.equal(refundTask.log_id, 'insufficient-receipt');
+  assert.equal(refundTasks.length, 2);
+  assert.equal(refundTasks[0].log_id, 'insufficient-receipt');
+  assert.equal(refundTasks[1].log_id, 'submission-22222222-2222-4222-8222-222222222222');
+  assert.equal(refundTasks[1].sender_player_id, 3);
   const refundMarked = await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'TORN-REFUND-001' }, host);
   assert.equal(refundMarked.status, 200);
   const { rows: [markedRefund] } = await postgres.query(
