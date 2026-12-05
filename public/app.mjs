@@ -369,12 +369,7 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
       activitySection.append(timeline);
     }
 
-    if (data.isHost && data.sync) {
-      detailItem(overview, 'Log sync', data.sync.checked_through
-        ? 'Checked through ' + displayDate(data.sync.checked_through)
-        : 'No received logs checked yet');
-      if (data.sync.last_error) detailItem(overview, 'Latest sync warning', data.sync.last_error);
-    }
+
     if (campaign.entry_mode === 'transfer' && !data.isHost) {
       const enrollment = detailSection(root, 'Participation');
       if (!currentViewer) {
@@ -453,45 +448,7 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
           `Status: ${submission.status} · ${new Date(Number(submission.created_at)).toLocaleString()}`);
       }
     }
-    if (campaign.entry_mode === 'transfer' && (data.isHost || data.receipts?.length)) {
-      const receipts = detailSection(
-        root,
-        data.isHost ? `All saved Torn logs (${data.receipts.length})` : 'Your saved transfer logs',
-        data.isHost
-          ? 'Every matching received-transfer log currently stored for this campaign. Logs are listed newest first.'
-          : 'Only your own matching transfer logs are shown here.',
-      );
-      if (!data.receipts?.length) {
-        receipts.append(element('p', 'No matching Torn logs have been saved for this campaign yet.'));
-      }
-      for (const receipt of data.receipts ?? []) {
-        const timestamp = new Date(Number(receipt.received_at)).toLocaleString();
-        const summary = [
-          `Torn log ID: ${receipt.log_id}`,
-          `Sender: ${receipt.sender_player_id}`,
-          `Received: ${timestamp}`,
-          `Type: ${receipt.kind}`,
-          `Assets: ${JSON.stringify(receipt.assets)}`,
-          `Status: ${receipt.state}`,
-          receipt.reason ? `Reason: ${receipt.reason}` : '',
-          receipt.message ? `Transfer message: ${receipt.message}` : '',
-        ].filter(Boolean).join(' · ');
-        const item = detailItem(receipts, `Player ${receipt.sender_player_id} · ${receipt.state}`, summary);
-        if (data.isHost && ['awaiting_eligibility', 'counted'].includes(receipt.state)) {
-          const exclude = element('button', receipt.state === 'counted' ? 'Reject entry and queue refund' : 'Exclude and queue refund');
-          exclude.className = 'secondary';
-          exclude.onclick = () => {
-            const note = window.prompt('Why should this transfer be excluded?');
-            if (note === null) return;
-            void act(exclude, async () => {
-              await request('/api/draws/' + draw.id + '/receipts/' + encodeURIComponent(receipt.log_id) + '/exclude', { note });
-              await showCampaignDetails(draw, trigger);
-            });
-          };
-          item.append(exclude);
-        }
-      }
-    }
+
     if (data.refunds?.length) {
       const refunds = detailSection(root, 'Refund queue');
       for (const refund of data.refunds) {
