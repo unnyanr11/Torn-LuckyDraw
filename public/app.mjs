@@ -566,6 +566,16 @@ async function showCampaignDetails(draw, trigger) {
     if (campaign.entry_mode === 'transfer') {
       detailItem(overview, 'Entry requirement',
         `${campaign.quantity_per_ticket} ${campaign.entry_item} per entry${campaign.deposit_mode === 'range' && campaign.maximum_deposit ? ` (up to ${campaign.maximum_deposit})` : ''}`);
+      if (String(campaign.entry_item).toLowerCase() !== 'cash') {
+        detailItem(overview, 'Item custody', 'Entry items are sent to Unnyan [4317919], not the campaign host.');
+      }
+      if (campaign.mediator_prize_status && campaign.mediator_prize_status !== 'not_required') {
+        detailItem(overview, 'Fixed item prizes', campaign.mediator_prize_status === 'ready'
+          ? 'Received and verified by Unnyan.'
+          : campaign.mediator_prize_status === 'review_required'
+            ? 'Deposit needs administrator review. Enrollment is paused.'
+            : 'Awaiting Unnyan’s verified incoming Torn log. Enrollment is not open yet.');
+      }
       detailItem(overview, 'Verified entries',
         `${campaign.verified_entries ?? 0} of ${campaign.minimum_entries} required`);
       const prizes = detailSection(root, 'Rewards');
@@ -620,13 +630,35 @@ async function showCampaignDetails(draw, trigger) {
       tokenSection.append(codeRow);
       const instructions = element('ul', '');
       instructions.className = 'detail-bullet-list';
-      instructions.append(element('li', `Send ${campaign.quantity_per_ticket} ${campaign.entry_item} to the campaign host.`));
+      instructions.append(element('li', String(campaign.entry_item).toLowerCase() === 'cash'
+        ? `Send ${campaign.quantity_per_ticket} ${campaign.entry_item} to the campaign host.`
+        : `Send ${campaign.quantity_per_ticket} ${campaign.entry_item} to Unnyan [4317919], the item mediator.`));
       instructions.append(element('li', 'Paste the code above into the Torn transfer message field.'));
       instructions.append(element('li', 'Use the same Torn account that enrolled in this campaign.'));
       tokenSection.append(instructions);
     } else if (campaign.entry_mode === 'transfer' && currentViewer && !data.isHost && !data.enrolled) {
       const tokenNotice = detailSection(root, 'Entry message code');
       tokenNotice.append(element('p', 'Enroll in this campaign first. Your unique transfer message code will appear here immediately after enrollment.'));
+    }
+    if (data.mediatorPrizeToken && (data.isHost || data.isAdmin)) {
+      const deposit = detailSection(root, 'Host item-prize deposit',
+        'Send the exact item quantities below from the host account to Unnyan [4317919]. The campaign will not accept entries until Unnyan’s incoming Torn log confirms the full deposit.');
+      const token = element('code', data.mediatorPrizeToken);
+      token.className = 'campaign-entry-token';
+      const copy = element('button', 'Copy deposit token');
+      copy.type = 'button'; copy.className = 'secondary';
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(data.mediatorPrizeToken); copy.textContent = 'Copied!'; }
+        catch { token.classList.add('campaign-entry-token-selectable'); status('Select and copy the mediator deposit token.'); }
+      };
+      deposit.append(token, copy);
+      const requirements = element('ul', '');
+      requirements.className = 'detail-bullet-list';
+      for (const prize of campaign.mediator_prize_requirements || []) {
+        requirements.append(element('li', prize.quantity + ' × ' + prize.item + ' (item #' + prize.item_id + ')'));
+      }
+      deposit.append(requirements);
+      detailItem(deposit, 'Deposit status', String(campaign.mediator_prize_status || 'awaiting_deposit').replaceAll('_', ' '));
     }
     if (data.activity?.length) {
       const activitySection = detailSection(root, 'Campaign activity');
@@ -705,16 +737,30 @@ async function showCampaignDetails(draw, trigger) {
         };
         enrollment.append(signIn);
       } else {
-        const detected = Boolean(data.enrolled);
-        const statusBadge = element('span', detected ? 'ENTRY DETECTED' : 'AWAITING TRANSFER');
-        statusBadge.className = 'enrollment-status ' + (detected ? 'is-enrolled' : 'is-not-enrolled');
+        const detected = Boolean(data.entryDetected);
+        const statusBadge = element('span', detected ? 'ENTRY DETECTED' : data.enrolled ? 'ENROLLED' : 'NOT ENROLLED');
+        statusBadge.className = 'enrollment-status ' + (detected || data.enrolled ? 'is-enrolled' : 'is-not-enrolled');
         const statusRow = element('div', '');
         statusRow.className = 'enrollment-status-row';
         statusRow.append(statusBadge);
         statusRow.append(element('p', detected
-          ? 'A matching Torn transfer has been detected for your account.'
-          : 'Your participation will be detected automatically after you send the required item with the campaign code and the host syncs transfers.'));
+          ? 'A matching incoming Torn transfer has been detected for your account.'
+          : data.enrolled
+            ? 'You are enrolled. Send the required asset using the campaign token shown above.'
+            : 'Enroll first to receive your unique transfer message code.'));
         enrollment.append(statusRow);
+        if (!data.enrolled && ['awaiting_deposit', 'review_required'].includes(campaign.mediator_prize_status)) {
+          enrollment.append(element('p', 'Entry is temporarily locked until Unnyan verifies the host’s item-prize deposit.'));
+        } else if (!data.enrolled && !campaign.cancelled_at && !campaign.drawn_at && (!campaign.closes_at || Number(campaign.closes_at) > Date.now())) {
+          const enroll = element('button', 'Enroll and get transfer code');
+          enroll.className = 'primary enrollment-action';
+          enroll.onclick = () => act(enroll, async () => {
+            await request('/api/draws/' + encodeURIComponent(campaign.id) + '/enroll', {});
+            await showCampaignDetails(draw, trigger);
+            await refresh();
+          });
+          enrollment.append(enroll);
+        }
       }
     }
     if (data.isHost && campaign.entry_mode === 'transfer' && campaign.drawn_at === null && campaign.cancelled_at === null) {
@@ -805,7 +851,7 @@ async function showCampaignDetails(draw, trigger) {
         const item = detailItem(refunds,
           `Player ${refund.sender_player_id} · ${refund.kind} · ${verified ? 'Received — verified from Torn logs' : overdue ? 'Pending over 24 hours' : 'Awaiting Torn log verification'}`,
           `${refund.reason} · ${JSON.stringify(refund.assets)}`);
-        if (data.isHost && refund.refund_token) {
+        if ((data.isHost || data.isAdmin) && refund.refund_token) {
           const tokenLabel = element('strong', 'Refund message token');
           const token = element('code', refund.refund_token);
           token.className = 'campaign-entry-token';
@@ -822,7 +868,10 @@ async function showCampaignDetails(draw, trigger) {
             }
           };
           item.append(tokenLabel, token, copyToken);
-          item.append(element('p', 'Send the exact refund assets to this player in Torn and include this token in the transfer message. Receipt is marked complete only after the player’s incoming Torn log matches the token, your player ID, and the exact assets.'));
+          const refundFromMediator = Number(refund.refund_from_player_id || campaign.creator_id) === 4317919;
+          item.append(element('p', refundFromMediator
+            ? 'Unnyan must send these exact assets from Torn player #4317919 to this player and include the token. Receipt is marked complete only after the player’s incoming Torn log matches the token, sender and exact assets.'
+            : 'Send the exact refund assets to this player in Torn and include this token in the transfer message. Receipt is marked complete only after the player’s incoming Torn log matches the token, your player ID, and the exact assets.'));
           if (verified && refund.refund_received_log_id) {
             item.append(element('p', 'Verified incoming Torn log: ' + refund.refund_received_log_id));
           }
@@ -859,7 +908,7 @@ async function showCampaignDetails(draw, trigger) {
         const item = detailItem(winners,
           `#${winner.prize_rank} · ${winner.player_name} [${winner.player_id}] · ${winner.quantity} ${winner.prize_item}`,
           verified ? 'Prize delivery verified from Torn logs' : 'Awaiting Torn log verification');
-        if (data.isHost && winner.prize_token) {
+        if ((data.isHost || data.isAdmin) && winner.prize_token) {
           const tokenLabel = element('strong', 'Prize message token');
           const token = element('code', winner.prize_token);
           token.className = 'campaign-entry-token';
@@ -876,7 +925,10 @@ async function showCampaignDetails(draw, trigger) {
             }
           };
           item.append(tokenLabel, token, copyToken);
-          item.append(element('p', 'Send the exact prize to this winner in Torn and include this token in the transfer message. Delivery is marked complete only when the winner’s incoming Torn log matches this token, your player ID, and the exact prize asset and quantity.'));
+          const mediatorPrize = String(winner.prize_item).toLowerCase() !== 'cash';
+          item.append(element('p', mediatorPrize
+            ? 'Unnyan must send this exact prize from Torn player #4317919 to the winner and include this token. Delivery is marked complete only when the winner’s incoming Torn log matches the token, mediator sender ID, and exact item quantity.'
+            : 'Send the exact prize to this winner in Torn and include this token in the transfer message. Delivery is marked complete only when the winner’s incoming Torn log matches this token, your player ID, and the exact prize asset and quantity.'));
           if (verified && winner.prize_received_log_id) {
             item.append(element('p', 'Verified incoming Torn log: ' + winner.prize_received_log_id));
           }
