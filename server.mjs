@@ -495,6 +495,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           if (!exists) throw new RequestError(404, 'Dispute not found.');
           const { rows } = await db.query(`
             SELECT a.id, a.event_type, a.note, a.evidence_label, a.evidence_url,
+                   (a.evidence_storage_path IS NOT NULL) AS has_file, a.evidence_mime_type, a.evidence_size_bytes,
                    a.previous_status, a.new_status, a.created_at,
                    a.actor_id, coalesce(u.player_name, 'Administrator') AS actor_name
               FROM torn_lucky_draw.host_dispute_activity a
