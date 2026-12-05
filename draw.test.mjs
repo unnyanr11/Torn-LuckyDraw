@@ -36,6 +36,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/013_prize_delivery_tokens.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/014_campaign_deletion_guard.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/015_refund_reminders_and_escalation.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/016_host_feedback_and_disputes.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -348,4 +349,31 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(winner.entry_count, 1);
   assert.equal(winner.winner_id, 2);
   assert.deepEqual(await results(), winner);
+  const feedbackPath = '/api/draws/' + id + '/feedback';
+  const disputePath = '/api/draws/' + id + '/dispute';
+  assert.equal((await post(feedbackPath, { rating: 4, note: 'Good communication.' })).status, 401);
+  assert.equal((await post(feedbackPath, { rating: 6 }, player)).status, 400);
+  assert.equal((await post(feedbackPath, { rating: 4, note: 'Good communication.' }, host)).status, 403);
+  assert.equal((await post(feedbackPath, { rating: 4, note: 'Good communication.' }, await login(keyFor(3)))).status, 403);
+  assert.equal((await post(feedbackPath, { rating: 4, note: 'Good communication.' }, player)).status, 200);
+  assert.equal((await post(feedbackPath, { rating: 2 }, player)).status, 200);
+  assert.equal((await post(disputePath, { category: 'fairness_concern', details: 'The draw rules were not followed.' }, player)).status, 200);
+  assert.equal((await post(disputePath, { category: 'fairness_concern', details: 'A second dispute.' }, player)).status, 200);
+  const { rows: feedbackRows } = await postgres.query('SELECT rating, private_note FROM torn_lucky_draw.host_feedback WHERE campaign_id = $1', [id]);
+  assert.deepEqual(feedbackRows.map(row => [row.rating, row.private_note]), [[4, 'Good communication.']]);
+  const { rows: disputeRows } = await postgres.query('SELECT category, details, status FROM torn_lucky_draw.host_disputes WHERE campaign_id = $1', [id]);
+  assert.deepEqual(disputeRows.map(row => [row.category, row.details, row.status]), [['fairness_concern', 'The draw rules were not followed.', 'open']]);
+  const profileAfterRating = await (await fetch(base + '/api/hosts/1')).json();
+  assert.equal(profileAfterRating.stats.averageRating, 4);
+  assert.equal(profileAfterRating.stats.ratingCount, 1);
+  assert.equal(profileAfterRating.stats.confirmedDisputes, 0);
+  assert.equal(JSON.stringify(profileAfterRating).includes('Good communication.'), false);
+  assert.equal(JSON.stringify(profileAfterRating).includes('The draw rules were not followed.'), false);
+  const participantCampaignDetails = await (await fetch(base + '/api/draws/' + id, { headers: { cookie: player } })).json();
+  assert.equal(participantCampaignDetails.canReviewHost, true);
+  assert.equal(participantCampaignDetails.hostFeedbackSubmitted, true);
+  assert.equal(participantCampaignDetails.hostDisputeSubmitted, true);
+  await postgres.query("UPDATE torn_lucky_draw.host_disputes SET status = 'substantiated', reviewed_at = now() WHERE campaign_id = $1", [id]);
+  const profileAfterReview = await (await fetch(base + '/api/hosts/1')).json();
+  assert.equal(profileAfterReview.stats.confirmedDisputes, 1);
 });
