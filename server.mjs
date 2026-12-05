@@ -790,7 +790,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               days_after_threshold, closing_policy, reveal_delay_hours, fair_entry_rules
             ) VALUES (
               $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, $8, 'token', $9, $10, $11, 1,
-              $11, $12, $13, $14, $15, $16, 'entry_threshold', $17, true
+              $12, $13, $14, $15, $16, $17, 'entry_threshold', $18, true
             )
           `, [
             id, title, description, viewer.id, audience, factionId, entryToken, refundToken, entryItem,
@@ -899,7 +899,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { excluded: true, refundQueued: true });
       }
 
-      const refundCheckMatch = /^\\/api\\/draws\\/([a-f0-9-]{36})\\/refunds\\/([A-Za-z0-9._~-]{1,200})\\/verify$/.exec(pathname);
+      const refundCheckMatch = /^\/api\/draws\/([a-f0-9-]{36})\/refunds\/([A-Za-z0-9._~-]{1,200})\/verify$/.exec(pathname);
       if (req.method === 'POST' && refundCheckMatch) {
         if (!viewer) throw new RequestError(401, 'Sign in to verify your refund.');
         if (!credentialSecret) throw new RequestError(503, 'Refund verification is not configured.');
