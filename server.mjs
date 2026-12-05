@@ -481,7 +481,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { mediator: mediator ?? { player_id: 4317919, player_name: 'Unnyan', key_connected: false }, campaigns: rows });
       }
 
-      const mediatorSyncMatch = /^\\/api\\/admin\\/mediator\\/campaigns\\/([a-f0-9-]{36})\\/sync$/.exec(pathname);
+      const mediatorSyncMatch = /^\/api\/admin\/mediator\/campaigns\/([a-f0-9-]{36})\/sync$/.exec(pathname);
       if (req.method === 'POST' && mediatorSyncMatch) {
         stage = 'admin_mediator';
         if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'Administrator access required.');
