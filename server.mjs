@@ -894,27 +894,29 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       if (paidMatch) {
         const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
         if (reference.length < 3 || reference.length > 200) throw new RequestError(400, 'Enter the Torn prize transfer reference.');
-        const { rows: [campaign] } = await db.query(
-          'SELECT creator_id, reveal_at FROM torn_lucky_draw.campaigns WHERE id = $1',
-          [paidMatch[1]],
-        );
-        if (!campaign) throw new RequestError(404, 'Campaign not found.');
-        if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can record prize payouts.');
-        if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Prizes remain sealed until the reveal time.');
-        const { rows: [winner] } = await db.query(
-          'UPDATE torn_lucky_draw.winners SET payment_reference = $3, paid_at = $4 WHERE campaign_id = $1 AND prize_rank = $2 AND paid_at IS NULL RETURNING player_id, player_name, prize_item, quantity',
-          [paidMatch[1], Number(paidMatch[2]), reference, now],
-        );
-        if (!winner) throw new RequestError(404, 'Prize is missing or already marked as sent.');
-        await db.query(
-          'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
-          [randomUUID(), winner.player_id, paidMatch[1], 'winner_prize_sent', 'Your prize has been sent',
-            'The host marked your prize as sent: ' + winner.quantity + ' ' + winner.prize_item + '.', now],
-        );
-        await db.query(
-          'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
-          [paidMatch[1], viewer.id, 'winner_prize_sent', 'public', JSON.stringify({ playerName: winner.player_name, quantity: winner.quantity, item: winner.prize_item }), now],
-        );
+        await db.transaction(async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT creator_id, reveal_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            [paidMatch[1]],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can record prize payouts.');
+          if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Prizes remain sealed until the reveal time.');
+          const { rows: [winner] } = await tx.query(
+            'UPDATE torn_lucky_draw.winners SET payment_reference = $3, paid_at = $4 WHERE campaign_id = $1 AND prize_rank = $2 AND paid_at IS NULL RETURNING player_id, player_name, prize_item, quantity',
+            [paidMatch[1], Number(paidMatch[2]), reference, now],
+          );
+          if (!winner) throw new RequestError(404, 'Prize is missing or already marked as sent.');
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+            [randomUUID(), winner.player_id, paidMatch[1], 'winner_prize_sent', 'Your prize has been sent',
+              'The host marked your prize as sent: ' + winner.quantity + ' ' + winner.prize_item + '.', now],
+          );
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [paidMatch[1], viewer.id, 'winner_prize_sent', 'public', JSON.stringify({ playerName: winner.player_name, quantity: winner.quantity, item: winner.prize_item }), now],
+          );
+        });
         return send(200, { paid: true });
       }
 
