@@ -33,6 +33,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/009_refund_confirmation_tokens.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/010_log_verified_refunds.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/011_refund_queue_timestamp.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/013_prize_delivery_tokens.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -42,20 +43,24 @@ test('free entries are durable across sessions and the scheduled result is publi
   };
   let transferToken;
   let refundToken;
+  let prizeToken;
   const server = createApp({
     database, origin, credentialSecret: 'a'.repeat(64),
     verify: async key => ({ id: Number(key.slice(-1)), name: 'Player ' + Number(key.slice(-1)) }),
     torn: async (path, key) => {
       if (path === '/torn/items') return { items: [{ id: 206, name: 'Xanax' }] };
       if (path === '/torn/logtypes') return { logtypes: [{ id: 1, title: 'Money receive' }, { id: 2, title: 'Item receive' }] };
-      if (path.startsWith('/user/log?')) return {
-        log: key.endsWith('2') && refundToken
-          ? [{ id: 'refund-log-verified-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
-              data: { sender: 1, items: [{ id: 206, qty: 10 }], message: 'Refund ' + refundToken } }]
-          : [{ id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
-              data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } }],
-        _metadata: { links: { next: null } },
-      };
+      if (path.startsWith('/user/log?')) {
+        const log = key.endsWith('2') ? [
+          ...(refundToken ? [{ id: 'refund-log-verified-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+            data: { sender: 1, items: [{ id: 206, qty: 10 }], message: 'Refund ' + refundToken } }] : []),
+          ...(prizeToken ? [{ id: 'prize-log-verified-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+            data: { sender: 1, items: [{ id: 206, qty: 4 }], message: 'Prize ' + prizeToken } }] : []),
+          { id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+            data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } },
+        ] : [];
+        return { log, _metadata: { links: { next: null } } };
+      }
       throw new Error('Unexpected Torn endpoint ' + path);
     },
   }).listen(0, '127.0.0.1');
@@ -148,25 +153,34 @@ test('free entries are durable across sessions and the scheduled result is publi
   const finalized = await finalizeTransferCampaign(database, transferCampaign.id, Date.now());
   assert.equal(finalized.state, 'drawn');
   const { rows: [storedWinner] } = await postgres.query(
-    'SELECT player_id, prize_item, quantity FROM torn_lucky_draw.winners WHERE campaign_id = $1',
+    'SELECT player_id, prize_item, quantity, prize_token FROM torn_lucky_draw.winners WHERE campaign_id = $1',
     [transferCampaign.id],
   );
   assert.equal(storedWinner.player_id, 2);
   assert.equal(storedWinner.prize_item, 'Xanax');
   assert.equal(storedWinner.quantity, 4);
+  prizeToken = storedWinner.prize_token;
+  assert.match(prizeToken, /^PR-[A-F0-9]{20}$/);
   const sealedResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
   const sealedDetails = await sealedResponse.json();
   assert.equal(sealedDetails.winners.length, 0);
   assert.equal(sealedDetails.campaign.winner_id, null);
   await postgres.query('UPDATE torn_lucky_draw.campaigns SET reveal_at = $2 WHERE id = $1', [transferCampaign.id, Date.now() - 1]);
   const paid = await post('/api/draws/' + transferCampaign.id + '/winners/1/paid', { reference: 'TORN-PRIZE-001' }, host);
-  assert.equal(paid.status, 200);
+  assert.equal(paid.status, 404);
   const received = await post('/api/draws/' + transferCampaign.id + '/winners/1/received', {}, player);
-  assert.equal(received.status, 200);
+  assert.equal(received.status, 404);
+  const handler = server.listeners('request')[0];
+  const prizeVerification = await handler.processPrizeVerifications();
+  assert.equal(prizeVerification.verified, 1);
   const revealedResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
   const revealedDetails = await revealedResponse.json();
   assert.equal(revealedDetails.winners.length, 1);
-  assert.ok(revealedDetails.winners[0].received_at);
+  assert.ok(revealedDetails.winners[0].prize_verified_at);
+  assert.equal(revealedDetails.winners[0].prize_token, undefined);
+  const hostRevealedDetails = await (await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: host } })).json();
+  assert.match(hostRevealedDetails.winners[0].prize_token, /^PR-[A-F0-9]{20}$/);
+  assert.ok(hostRevealedDetails.winners[0].prize_received_log_id);
   const insufficientResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Insufficient entry campaign', description: '',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
