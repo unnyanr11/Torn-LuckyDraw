@@ -81,6 +81,20 @@ async function queueCampaignRefunds(tx, campaignId, reason) {
       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING
     `, [campaignId, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason, refundFrom]);
   }
+  if (campaign?.mediator_enabled) {
+    const { rows: deposits } = await tx.query(
+      'SELECT log_id, sender_player_id, assets FROM torn_lucky_draw.mediator_deposits WHERE campaign_id = $1 ORDER BY received_at, log_id',
+      [campaignId],
+    );
+    for (const deposit of deposits) {
+      await tx.query(`
+        INSERT INTO torn_lucky_draw.refund_tasks (
+          campaign_id, log_id, sender_player_id, kind, assets, reason, refund_from_player_id
+        ) VALUES ($1, $2, $3, 'item', $4, $5, $6) ON CONFLICT DO NOTHING
+      `, [campaignId, 'mediator-prize:' + deposit.log_id, deposit.sender_player_id,
+        JSON.stringify(deposit.assets), reason, campaign.mediator_player_id]);
+    }
+  }
 }
 
 /** Finalize once the host log scan has covered the closing boundary. Winners are immutable and remain sealed until reveal_at. */
