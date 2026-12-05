@@ -432,15 +432,43 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             (SELECT count(*) FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND state = 'awaiting_eligibility')::integer AS pending_entries,
             (SELECT count(*) FROM torn_lucky_draw.enrollments WHERE campaign_id = $1)::integer AS participant_count,
             (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.drawn_at IS NOT NULL)::integer AS host_completed_campaigns,
-            (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.cancelled_at IS NOT NULL)::integer AS host_cancelled_campaigns
+            (SELECT count(*) FROM torn_lucky_draw.campaigns h WHERE h.creator_id = c.creator_id AND h.cancelled_at IS NOT NULL)::integer AS host_cancelled_campaigns,
+            (SELECT count(*) FROM torn_lucky_draw.refund_tasks r JOIN torn_lucky_draw.campaigns h ON h.id = r.campaign_id WHERE h.creator_id = c.creator_id AND r.refund_verified_at IS NOT NULL)::integer AS host_verified_refunds,
+            (SELECT count(*) FROM torn_lucky_draw.refund_tasks r JOIN torn_lucky_draw.campaigns h ON h.id = r.campaign_id WHERE h.creator_id = c.creator_id AND r.refund_verified_at IS NULL AND r.refund_queued_at <= $2 - 259200000 AND EXISTS (SELECT 1 FROM torn_lucky_draw.api_credentials k WHERE k.player_id = r.sender_player_id))::integer AS host_overdue_refunds,
+            (SELECT count(*) FROM torn_lucky_draw.refund_tasks r JOIN torn_lucky_draw.campaigns h ON h.id = r.campaign_id WHERE h.creator_id = c.creator_id AND r.refund_verified_at IS NULL AND (r.refund_queued_at > $2 - 259200000 OR NOT EXISTS (SELECT 1 FROM torn_lucky_draw.api_credentials k WHERE k.player_id = r.sender_player_id)))::integer AS host_pending_refunds,
+            (SELECT count(*) FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns h ON h.id = w.campaign_id WHERE h.creator_id = c.creator_id AND w.prize_verified_at IS NOT NULL)::integer AS host_verified_prizes,
+            (SELECT count(*) FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns h ON h.id = w.campaign_id WHERE h.creator_id = c.creator_id AND w.prize_verified_at IS NULL AND h.drawn_at <= $2 - 259200000 AND EXISTS (SELECT 1 FROM torn_lucky_draw.api_credentials k WHERE k.player_id = w.player_id))::integer AS host_overdue_prizes,
+            (SELECT count(*) FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns h ON h.id = w.campaign_id WHERE h.creator_id = c.creator_id AND w.prize_verified_at IS NULL AND (h.drawn_at > $2 - 259200000 OR NOT EXISTS (SELECT 1 FROM torn_lucky_draw.api_credentials k WHERE k.player_id = w.player_id)))::integer AS host_pending_prizes
           FROM torn_lucky_draw.campaigns c WHERE c.id = $1
-        `, [campaign.id]);
+        `, [campaign.id, now]);
         campaign.entry_count = stats.entry_count;
         campaign.verified_entries = stats.verified_entries;
         campaign.pending_entries = stats.pending_entries;
         campaign.participant_count = stats.participant_count;
         campaign.host_completed_campaigns = stats.host_completed_campaigns;
         campaign.host_cancelled_campaigns = stats.host_cancelled_campaigns;
+        const assessedDeliveries = Number(stats.host_verified_refunds) + Number(stats.host_overdue_refunds) +
+          Number(stats.host_verified_prizes) + Number(stats.host_overdue_prizes);
+        const verifiedDeliveries = Number(stats.host_verified_refunds) + Number(stats.host_verified_prizes);
+        campaign.host_reliability = {
+          score: assessedDeliveries >= 3 ? Math.round(verifiedDeliveries / assessedDeliveries * 100) : null,
+          verified: verifiedDeliveries, assessed: assessedDeliveries,
+          overdue: Number(stats.host_overdue_refunds) + Number(stats.host_overdue_prizes),
+          pending: Number(stats.host_pending_refunds) + Number(stats.host_pending_prizes),
+          verifiedRefunds: Number(stats.host_verified_refunds),
+          overdueRefunds: Number(stats.host_overdue_refunds),
+          pendingRefunds: Number(stats.host_pending_refunds),
+          verifiedPrizes: Number(stats.host_verified_prizes),
+          overduePrizes: Number(stats.host_overdue_prizes),
+          pendingPrizes: Number(stats.host_pending_prizes),
+        };
+        const recentRefunds = await db.query(`
+          SELECT c.title, r.refund_verified_at AS verified_at
+            FROM torn_lucky_draw.refund_tasks r
+            JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+           WHERE c.creator_id = $1 AND r.refund_verified_at IS NOT NULL
+           ORDER BY r.refund_verified_at DESC LIMIT 5
+        `, [campaign.creator_id]);
         const { rows: [hostAccount] } = await db.query(
           'SELECT player_name FROM torn_lucky_draw.accounts WHERE player_id = $1',
           [campaign.creator_id],
@@ -515,7 +543,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           entryToken: viewer || isHost ? campaign.entry_token : null,
           isFavorite, activity: activity.rows,
           submissions: submissions.rows, receipts: receipts.rows,
-          refunds: refunds.rows, winners: winners.rows, sync,
+          refunds: refunds.rows, winners: winners.rows, sync, hostRefundHistory: recentRefunds.rows,
         });
       }
 
