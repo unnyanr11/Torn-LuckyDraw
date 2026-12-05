@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { tornGet } from './torn.mjs';
 import { decryptTornKey, encryptTornKey } from './lucky-draw-credentials.mjs';
 import { checkCampaignEligibility, syncCampaignPage } from './lucky-draw-sync.mjs';
-import { refundReceivedLogs, receivedLogTypeIds, nextReceivedLogParameters } from './lucky-draw-logs.mjs';
+import { refundReceivedLogs, prizeReceivedLogs, receivedLogTypeIds, nextReceivedLogParameters } from './lucky-draw-logs.mjs';
 import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -182,6 +182,89 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     return { checked, verified, waiting };
   }
 
+  async function processPrizeVerifications(now = Date.now()) {
+    if (!credentialSecret) return { checked: 0, verified: 0, waiting: 0 };
+    const { rows: tasks } = await db.query(`
+      SELECT w.campaign_id, w.prize_rank, w.player_id, w.prize_item, w.quantity,
+             w.prize_token, c.creator_id, c.drawn_at, winner_key.encrypted_key AS winner_key,
+             host_key.encrypted_key AS host_key
+        FROM torn_lucky_draw.winners w
+        JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id
+        LEFT JOIN torn_lucky_draw.api_credentials winner_key ON winner_key.player_id = w.player_id
+        LEFT JOIN torn_lucky_draw.api_credentials host_key ON host_key.player_id = c.creator_id
+       WHERE w.prize_verified_at IS NULL AND c.reveal_at IS NOT NULL AND c.reveal_at <= $1
+       ORDER BY w.campaign_id, w.prize_rank LIMIT 20
+    `, [now]);
+    let checked = 0, verified = 0, waiting = 0;
+    const sameAssets = (left, right) => {
+      const normalize = values => (Array.isArray(values) ? values : [])
+        .map(value => ({ item_id: value.item_id == null ? null : Number(value.item_id), quantity: Number(value.quantity) }))
+        .sort((a, b) => Number(a.item_id ?? 0) - Number(b.item_id ?? 0) || a.quantity - b.quantity);
+      return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
+    };
+    for (const task of tasks) {
+      if (!task.winner_key || !task.host_key) { waiting++; continue; }
+      checked++;
+      try {
+        const winnerKey = decryptTornKey(task.winner_key, credentialSecret);
+        const hostKey = decryptTornKey(task.host_key, credentialSecret);
+        let expectedKind = 'cash';
+        let expectedAssets = [{ quantity: Number(task.quantity) }];
+        if (String(task.prize_item).trim().toLowerCase() !== 'cash') {
+          const catalogue = await torn('/torn/items', hostKey);
+          const items = Array.isArray(catalogue.items) ? catalogue.items : Object.values(catalogue.items ?? {});
+          const item = items.find(value => String(value?.name ?? '').trim().toLowerCase() === String(task.prize_item).trim().toLowerCase());
+          if (!Number.isSafeInteger(Number(item?.id)) || Number(item.id) <= 0) throw new Error('Prize item is missing from Torn item catalogue.');
+          expectedKind = 'item';
+          expectedAssets = [{ item_id: Number(item.id), quantity: Number(task.quantity) }];
+        }
+        const types = receivedLogTypeIds(await torn('/torn/logtypes', winnerKey));
+        let parameters = {
+          from: String(Math.max(0, Math.floor(Number(task.drawn_at ?? now - 90 * 86400000) / 1000) - 300)),
+          to: String(Math.floor(now / 1000)), limit: '100', log: types,
+        };
+        let match = null;
+        for (let page = 0; page < 10; page++) {
+          const payload = await torn('/user/log?' + new URLSearchParams(parameters).toString(), winnerKey);
+          const events = prizeReceivedLogs(payload, task.prize_token);
+          match = events.find(event => Number(event.sender) === Number(task.creator_id) &&
+            event.kind === expectedKind && event.timestamp * 1000 >= Number(task.drawn_at ?? 0) - 300000 &&
+            sameAssets(event.assets, expectedAssets)) ?? null;
+          if (match) break;
+          const next = nextReceivedLogParameters(payload, parameters);
+          if (next === null) break;
+          parameters = { ...next, log: types };
+        }
+        if (!match) continue;
+        await db.transaction(async tx => {
+          const { rows: [updated] } = await tx.query(`
+            UPDATE torn_lucky_draw.winners
+               SET prize_verified_at = $3, prize_received_log_id = $4
+             WHERE campaign_id = $1 AND prize_rank = $2 AND prize_verified_at IS NULL
+             RETURNING campaign_id, player_id
+          `, [task.campaign_id, task.prize_rank, match.timestamp * 1000, match.id]);
+          if (!updated) return;
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+            [randomUUID(), task.player_id, task.campaign_id, 'prize_received_' + task.prize_rank, 'Prize delivery verified',
+              'Your incoming Torn transfer log verified delivery of your campaign prize.', now],
+          );
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [task.campaign_id, task.creator_id, 'prize_verified', 'host',
+              JSON.stringify({ playerId: task.player_id, prizeRank: task.prize_rank, receivedLogId: match.id }), now],
+          );
+        });
+        verified++;
+      } catch (error) {
+        waiting++;
+        console.error('Prize log verification failed', { campaignId: task.campaign_id, prizeRank: task.prize_rank,
+          message: String(error?.message ?? error).slice(0, 300) });
+      }
+    }
+    return { checked, verified, waiting };
+  }
+
   const handler = async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -219,7 +302,8 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         stage = 'transfer_cron';
         await processTransferCampaigns(now);
         const refunds = await processRefundVerifications(now);
-        return send(200, { processed: true, refunds });
+        const prizes = await processPrizeVerifications(now);
+        return send(200, { processed: true, refunds, prizes });
       }
 
       if (req.method === 'GET' && pathname === '/api/draws') {
@@ -339,7 +423,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const adminOverrideWindow = isAdmin && campaign.reveal_at != null && now >= Number(campaign.reveal_at) - 86400000 && now < Number(campaign.reveal_at);
         const winners = revealed || adminOverrideWindow
           ? await db.query(
-            'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, payment_reference, paid_at, received_at FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank',
+            isHost
+              ? 'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, prize_token, prize_verified_at, prize_received_log_id FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank'
+              : 'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, prize_verified_at FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank',
             [campaign.id],
           )
           : { rows: [] };
@@ -830,40 +916,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { corrected: true });
       }
 
-      const paidMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/paid$/.exec(pathname);
-      if (paidMatch) {
-        const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
-        if (reference.length < 3 || reference.length > 200) throw new RequestError(400, 'Enter the Torn prize transfer reference.');
-        const { rows: [campaign] } = await db.query(
-          'SELECT creator_id, reveal_at FROM torn_lucky_draw.campaigns WHERE id = $1',
-          [paidMatch[1]],
-        );
-        if (!campaign) throw new RequestError(404, 'Campaign not found.');
-        if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can record prize payouts.');
-        if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Prizes remain sealed until the reveal time.');
-        const { rowCount } = await db.query(
-          'UPDATE torn_lucky_draw.winners SET payment_reference = $3, paid_at = $4 WHERE campaign_id = $1 AND prize_rank = $2 AND paid_at IS NULL',
-          [paidMatch[1], Number(paidMatch[2]), reference, now],
-        );
-        if (!rowCount) throw new RequestError(404, 'Prize is missing or already marked as sent.');
-        return send(200, { paid: true });
-      }
-
-      const receivedMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/received$/.exec(pathname);
-      if (receivedMatch) {
-        const { rows: [campaign] } = await db.query(
-          'SELECT reveal_at FROM torn_lucky_draw.campaigns WHERE id = $1',
-          [receivedMatch[1]],
-        );
-        if (!campaign) throw new RequestError(404, 'Campaign not found.');
-        if (campaign.reveal_at == null || Number(campaign.reveal_at) > now) throw new RequestError(409, 'Results are not revealed yet.');
-        const { rowCount } = await db.query(
-          'UPDATE torn_lucky_draw.winners SET received_at = $4 WHERE campaign_id = $1 AND prize_rank = $2 AND player_id = $3 AND paid_at IS NOT NULL AND received_at IS NULL',
-          [receivedMatch[1], Number(receivedMatch[2]), viewer.id, now],
-        );
-        if (!rowCount) throw new RequestError(404, 'Only the winning player can confirm a sent prize.');
-        return send(200, { received: true });
-      }
+      // Prize receipt is never manually declared; only the winner's incoming Torn logs can verify it.
 
       const match = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(enter|report)$/.exec(pathname);
       if (!match) throw new RequestError(404, 'Page not found.');
@@ -932,6 +985,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   handler.processDue = processDue;
   handler.processTransferCampaigns = processTransferCampaigns;
   handler.processRefundVerifications = processRefundVerifications;
+  handler.processPrizeVerifications = processPrizeVerifications;
   return handler;
 }
 
@@ -959,11 +1013,19 @@ export function createApp(options) {
     try { await handler.processRefundVerifications(); } catch { console.error('Could not verify refund receipt logs.'); }
     finally { refundProcessing = false; }
   }, 60000).unref();
+  let prizeProcessing = false;
+  const prizeInterval = setInterval(async () => {
+    if (prizeProcessing) return;
+    prizeProcessing = true;
+    try { await handler.processPrizeVerifications(); } catch { console.error('Could not verify prize receipt logs.'); }
+    finally { prizeProcessing = false; }
+  }, 60000).unref();
 
   server.on('close', () => {
     clearInterval(interval);
     clearInterval(transferInterval);
     clearInterval(refundInterval);
+    clearInterval(prizeInterval);
   });
   return server;
 }
