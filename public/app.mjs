@@ -1298,9 +1298,13 @@ $('create').onsubmit = event => {
     updateCreateMode();
     dialog.close();
     status(created.entryToken
-      ? 'Campaign created. Include this exact token in each Torn transfer message: ' + created.entryToken
+      ? 'Campaign created. Send ' + (created.mediatorPlayerId ? 'item entries to Unnyan [4317919]' : 'cash entries to the campaign host') + ' and include this exact message token: ' + created.entryToken
       : 'Draw created.');
+    if (created.mediatorPrizeToken) {
+      status('Campaign created but enrollment is locked. Send the listed fixed item prizes to Unnyan [4317919] with this deposit token: ' + created.mediatorPrizeToken);
+    }
     await refresh();
+    if (created.mediatorPlayerId && created.id) await showCampaignDetails({ id: created.id }, $('draws'));
   }, message => { $('create-status').textContent = message; });
 };
 refresh().then(() => {
