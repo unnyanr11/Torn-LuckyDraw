@@ -599,7 +599,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
              WHERE c.mediator_enabled = true
                AND lower(w.prize_item) <> 'cash'
                AND w.prize_verified_at IS NOT NULL
-             GROUP BY 1, w.prize_item
+             GROUP BY 1, w.prize_item, c.entry_item, c.entry_item_id, c.mediator_prize_requirements
             HAVING coalesce(
                      CASE WHEN lower(w.prize_item) = lower(c.entry_item) THEN c.entry_item_id END,
                      (SELECT (req.value->>'item_id')::bigint
