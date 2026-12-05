@@ -485,6 +485,25 @@ async function showCampaignDetails(draw, trigger) {
         const item = detailItem(refunds,
           `Player ${refund.sender_player_id} · ${refund.kind} · ${refund.refunded_at ? 'Refund recorded' : 'Refund required'}`,
           `${refund.reason} · ${JSON.stringify(refund.assets)} · ${refund.refund_reference ?? ''}`);
+        if (data.isHost && refund.refund_token) {
+          const tokenLabel = element('strong', 'Refund confirmation token');
+          const token = element('code', refund.refund_token);
+          token.className = 'campaign-entry-token';
+          const copyToken = element('button', 'Copy refund token');
+          copyToken.className = 'secondary';
+          copyToken.type = 'button';
+          copyToken.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(refund.refund_token);
+              copyToken.textContent = 'Copied!';
+            } catch {
+              token.classList.add('campaign-entry-token-selectable');
+              status('Select and copy the refund confirmation token shown above.');
+            }
+          };
+          item.append(tokenLabel, token, copyToken);
+          item.append(element('p', 'Include this code in the Torn refund transfer message so the recipient can identify which campaign refund it belongs to. After sending the refund manually in Torn, record the transfer reference below.'));
+        }
         if (data.isHost && refund.refunded_at == null) {
           const mark = element('button', 'Mark refund sent');
           mark.className = 'secondary';
