@@ -1,4 +1,4 @@
-name: Verify Torn refunds
+name: Verify Torn refunds and prize delivery
 
 on:
   schedule:
@@ -19,7 +19,7 @@ jobs:
         run: |
           test -n "$CRON_URL" || { echo "Missing LUCKY_DRAW_CRON_URL repository secret"; exit 1; }
           test -n "$CRON_SECRET" || { echo "Missing CRON_SECRET repository secret"; exit 1; }
-      - name: Sync Torn logs and verify refund receipts
+      - name: Sync Torn logs and verify refund and prize receipts
         env:
           CRON_URL: ${{ secrets.LUCKY_DRAW_CRON_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
