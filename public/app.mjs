@@ -179,15 +179,32 @@ async function loadAdminMediator() {
     const reconciliation = data.inventoryReconciliation || {};
     const reconciliationCard = element('article', '');
     reconciliationCard.className = 'mediator-reconciliation-card';
-    const missingMovements = Number(reconciliation.missing_in_ledger || 0);
+    const missingMovements = Number(reconciliation.missing_movements ?? reconciliation.missing_in_ledger ?? 0);
+    const reconciliationRows = [
+      ['Incoming entries and prize deposits', 'recorded_incoming_movements', 'expected_incoming_movements', 'missing_incoming_movements'],
+      ['Winner prize reservations', 'recorded_reservations', 'expected_reservations', 'missing_reservations'],
+      ['Refunds awaiting verification', 'recorded_pending_refunds', 'expected_pending_refunds', 'missing_pending_refunds'],
+      ['Verified refunds', 'recorded_verified_refunds', 'expected_verified_refunds', 'missing_verified_refunds'],
+      ['Verified prize deliveries', 'recorded_deliveries', 'expected_deliveries', 'missing_deliveries'],
+    ];
     reconciliationCard.append(
-      element('h3', 'Incoming inventory reconciliation'),
-      element('p', Number(reconciliation.recorded_incoming_movements || 0).toLocaleString() + ' of ' +
-        Number(reconciliation.expected_incoming_movements || 0).toLocaleString() + ' verified incoming movements recorded in the immutable ledger.'),
-      element('p', missingMovements === 0
-        ? 'No missing incoming movement records detected.'
-        : missingMovements.toLocaleString() + ' incoming movement records are missing from the immutable ledger and need review.')
+      element('h3', 'Full inventory ledger reconciliation'),
+      element('p', Number(reconciliation.recorded_movements || reconciliation.recorded_incoming_movements || 0).toLocaleString() + ' of ' +
+        Number(reconciliation.expected_movements || reconciliation.expected_incoming_movements || 0).toLocaleString() +
+        ' expected movements are present in the immutable ledger.')
     );
+    const reconciliationList = element('ul', '');
+    for (const [label, recordedKey, expectedKey, missingKey] of reconciliationRows) {
+      const expected = Number(reconciliation[expectedKey] || 0);
+      const recorded = Number(reconciliation[recordedKey] || 0);
+      const missing = Number(reconciliation[missingKey] || 0);
+      reconciliationList.append(element('li', label + ': ' + recorded.toLocaleString() + ' / ' +
+        expected.toLocaleString() + ' recorded' + (missing ? ' · ' + missing.toLocaleString() + ' missing' : ' · complete')));
+    }
+    reconciliationCard.append(reconciliationList,
+      element('p', missingMovements === 0
+        ? 'No missing movement records detected across incoming inventory, reservations, refunds or deliveries.'
+        : missingMovements.toLocaleString() + ' movement records are missing from the immutable ledger and need review.'));
     reconciliationCard.classList.add(missingMovements === 0 ? 'mediator-reconciliation-ok' : 'mediator-reconciliation-warning');
     root.append(reconciliationCard);
 
