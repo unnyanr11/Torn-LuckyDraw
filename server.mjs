@@ -855,6 +855,13 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             [campaign.id, viewer.id],
           )).rows[0] ?? null
           : null;
+        const enrollmentRecord = viewer && campaign.entry_mode === 'transfer'
+          ? (await db.query(
+            'SELECT 1 FROM torn_lucky_draw.enrollments WHERE campaign_id = $1 AND player_id = $2',
+            [campaign.id, viewer.id],
+          )).rows[0] ?? null
+          : null;
+        const enrolled = Boolean(enrollmentRecord || participation);
         const reviewWindowOpen = campaign.drawn_at != null || campaign.cancelled_at != null;
         const reviewEligibility = viewer && !isHost && reviewWindowOpen
           ? (await db.query(`
@@ -934,9 +941,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           ? (await db.query('SELECT log_id, sender_player_id, received_at, assets, message FROM torn_lucky_draw.mediator_deposits WHERE campaign_id = $1 ORDER BY received_at DESC, log_id', [campaign.id])).rows
           : [];
         return send(200, {
-          campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(participation),
+          campaign: publicCampaign, isHost, isAdmin, enrolled,
           canReviewHost, hostFeedbackSubmitted, hostDisputeSubmitted,
-          entryToken: viewer || isHost ? campaign.entry_token : null,
+          entryToken: isHost || enrolled ? campaign.entry_token : null,
+          entryDetected: Boolean(participation),
           mediatorPrizeToken: isHost || isAdmin ? campaign.mediator_prize_token : null,
           mediatorDeposits,
           isFavorite, activity: activity.rows,
