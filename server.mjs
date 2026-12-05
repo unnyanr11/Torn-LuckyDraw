@@ -422,7 +422,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const fileUploadMatch = /^\/api\/admin\/host-disputes\/([0-9a-f-]{36})\/files$/i.exec(pathname);
         const fileDownloadMatch = /^\/api\/admin\/host-disputes\/([0-9a-f-]{36})\/files\/(\d+)\/download$/i.exec(pathname);
         const storageReady = Boolean(storageBaseUrl && storageSecretKey);
-        const storageHeaders = { apikey: storageSecretKey, Authorization: 'Bearer ' + storageSecretKey };
+        const storageHeaders = storageSecretKey.startsWith('sb_secret_')
+          ? { apikey: storageSecretKey }
+          : { apikey: storageSecretKey, Authorization: 'Bearer ' + storageSecretKey };
         const storagePathUrl = path => storageBaseUrl.replace(/\/$/, '') + '/storage/v1/object/' + 'private-dispute-evidence/' + path.split('/').map(encodeURIComponent).join('/');
         if (fileUploadMatch && req.method === 'POST') {
           if (!storageReady) throw new RequestError(503, 'Private evidence storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY on the server.');
