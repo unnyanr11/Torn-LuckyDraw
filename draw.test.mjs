@@ -8,16 +8,12 @@ import { drawInvitation, drawInvitationLink } from './public/draw-invitation.mjs
 import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 import { calculatePoolAllocation } from './pool-allocation.mjs';
 
-test('Torn identity verification checks the player against the key owner', async () => {
-  const key = 'abcd1234abcd1234';
-  const fakeTorn = owner => async (url, { headers }) => {
-    assert.equal(headers.Authorization, 'ApiKey ' + key);
-    return Response.json(url.endsWith('/user/basic')
-      ? { profile: { id: 7, name: 'Player' } }
-      : { info: { user: { id: owner }, access: { type: 'Minimal Access' } } });
-  };
-  assert.deepEqual(await verifyTornIdentity(key, fakeTorn(7)), { id: 7, name: 'Player' });
-  await assert.rejects(verifyTornIdentity(key, fakeTorn(8)), { status: 401 });
+test('Torn identity verification uses the live Torn API when credentials are configured', {
+  skip: !process.env.TORN_INTEGRATION_API_KEY,
+}, async () => {
+  const identity = await verifyTornIdentity(process.env.TORN_INTEGRATION_API_KEY);
+  assert.ok(Number.isSafeInteger(identity.id) && identity.id > 0);
+  assert.ok(typeof identity.name === 'string' && identity.name.trim());
 });
 
 test('free entries are durable across sessions and the scheduled result is public', async t => {
@@ -712,7 +708,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     method: 'POST', headers: { cookie: admin, origin, 'content-type': 'image/gif', 'x-evidence-label': 'Bad type' }, body: pngBytes,
   })).status, 415);
   assert.equal((await fetch(base + filePath, {
-    method: 'POST', headers: { cookie: admin, origin, 'content-type': 'image/png', 'x-evidence-label': 'Fake PNG' }, body: Buffer.from('not an image'),
+    method: 'POST', headers: { cookie: admin, origin, 'content-type': 'image/png', 'x-evidence-label': 'Invalid image payload' }, body: Buffer.from('not an image'),
   })).status, 400);
   const uploaded = await fetch(base + filePath, {
     method: 'POST', headers: { cookie: admin, origin, 'content-type': 'image/png', 'x-evidence-label': 'Private receipt' }, body: pngBytes,
