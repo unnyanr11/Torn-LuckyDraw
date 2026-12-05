@@ -146,6 +146,17 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
     const first = winners[0];
     const revealAt = Number(campaign.closes_at) + Number(campaign.reveal_delay_hours) * 3600000;
     await tx.query(`
+      INSERT INTO torn_lucky_draw.campaign_events
+        (campaign_id, actor_player_id, event_type, visibility, payload, created_at)
+      VALUES ($1, NULL, 'draw_finalized', 'public', $2::jsonb, $3)
+    `, [campaignId, JSON.stringify({
+      eligiblePlayers: Number(stats.players),
+      prizeTiers: winners.length,
+      algorithm: 'sha256-seeded-without-replacement-v1',
+      seedCommitment: winnerCommitment,
+      revealAt,
+    }), now]);
+    await tx.query(`
       UPDATE torn_lucky_draw.campaigns
          SET drawn_at = $2, reveal_at = $3, winner_id = $4, winner_name = $5, pool_quantity = $6,
              winner_seed = $7, winner_seed_commitment = $8
