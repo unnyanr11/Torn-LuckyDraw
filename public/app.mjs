@@ -397,13 +397,17 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
         entry_verified: 'Entry verified',
         campaign_paused: 'Campaign paused by host',
         campaign_resumed: 'Campaign resumed by host',
+        draw_finalized: 'Winner selection completed',
       };
       for (const event of data.activity) {
         const item = element('li', '');
         const payload = event.payload || {};
         const detail = event.event_type === 'entry_verified'
           ? `${payload.playerName || 'Player'} · ${payload.quantity || ''} ${payload.item || ''}`
-          : event.event_type === 'player_enrolled' ? (payload.playerName || 'Player enrolled') : '';
+          : event.event_type === 'player_enrolled' ? (payload.playerName || 'Player enrolled')
+            : event.event_type === 'draw_finalized'
+              ? `${payload.eligiblePlayers} eligible players · ${payload.prizeTiers} prize tiers · SHA-256 seed commitment: ${payload.seedCommitment || 'Recorded'}`
+              : '';
         item.append(element('strong', labels[event.event_type] || event.event_type.replaceAll('_', ' ')));
         if (detail) item.append(element('p', detail));
         item.append(element('time', displayDate(event.created_at)));
