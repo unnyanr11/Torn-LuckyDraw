@@ -289,6 +289,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(mediatorDepositRun.ready, 1);
   const refreshedMediatorLedger = await (await fetch(base + '/api/admin/mediator/campaigns', { headers: { cookie: unnyanAdmin } })).json();
   assert.ok(Array.isArray(refreshedMediatorLedger.inventoryTransactions), 'administrator response includes item transaction history');
+  assert.equal(Number(refreshedMediatorLedger.inventoryReconciliation?.missing_in_ledger), 0, 'all verified incoming mediator movements are present in the immutable ledger');
+  assert.ok(Number(refreshedMediatorLedger.inventoryReconciliation?.expected_incoming_movements) >= 2, 'reconciliation includes entry and prize-deposit movements');
   assert.ok(refreshedMediatorLedger.inventoryTransactions.some(item =>
     item.campaign_id === fixedItemPrizeCampaign.id &&
     item.movement_type === 'received_prize_deposit' &&
