@@ -425,7 +425,8 @@ async function showCampaignDetails(draw, trigger) {
         const note = window.prompt('Why are you cancelling this campaign?');
         if (note === null) return;
         void act(cancel, async () => {
-          await request('/api/draws/' + draw.id + '/cancel', { note });
+          const result = await request('/api/draws/' + draw.id + '/cancel', { note });
+          status(`Campaign cancelled. ${result.refundsQueued ?? 0} refund task(s) queued; ${result.participantsNotified ?? 0} participant(s) notified.`);
           await showCampaignDetails(draw, trigger);
           await refresh();
         });
@@ -511,6 +512,9 @@ async function showCampaignDetails(draw, trigger) {
           item.append(element('p', verified
             ? 'Your incoming Torn transfer log matched the refund token and expected assets.'
             : 'The app is checking your incoming Torn logs. No action is needed. Sign in with your Torn account to allow verification.'));
+        }
+        if (verified) {
+          item.append(element('p', `Verified at ${displayDate(refund.refund_verified_at)}${refund.refund_received_log_id ? ' · Torn log ' + refund.refund_received_log_id : ''}`));
         }
       }
     }
