@@ -67,6 +67,8 @@ async function loadNotifications(open = false) {
   if (open && !notificationsDialog.open) notificationsDialog.showModal();
 }
 let reportedDrawId;
+let feedbackCampaignId;
+let disputeCampaignId;
 
 async function request(path, body) {
   const response = await fetch(path, {
@@ -245,6 +247,10 @@ async function showHostProfile(playerId, trigger) {
     detailItem(intro, 'Completed campaigns', String(stats.completedCampaigns));
     detailItem(intro, 'Active campaigns', String(stats.activeCampaigns));
     detailItem(intro, 'Cancelled campaigns', String(stats.cancelledCampaigns));
+    detailItem(intro, 'Participant rating', stats.ratingCount
+      ? `${Number(stats.averageRating).toFixed(2)} / 5 · ${stats.ratingCount} anonymous rating${stats.ratingCount === 1 ? '' : 's'}`
+      : 'No participant ratings yet');
+    if (stats.confirmedDisputes > 0) detailItem(intro, 'Confirmed participant concerns', String(stats.confirmedDisputes));
     detailItem(intro, 'Verified refunds', String(reliability.verifiedRefunds));
     detailItem(intro, 'Verified prize deliveries', String(reliability.verifiedPrizes));
     detailItem(intro, 'Overdue obligations', String(reliability.overdue));
@@ -443,6 +449,37 @@ async function showCampaignDetails(draw, trigger) {
         timeline.append(item);
       }
       activitySection.append(timeline);
+    }
+
+    if (data.canReviewHost || data.hostFeedbackSubmitted || data.hostDisputeSubmitted) {
+      const feedback = detailSection(root, 'Participant feedback',
+        'Only anonymous rating totals and confirmed dispute counts appear on the public host profile. Your written notes are private to moderators.');
+      if (data.hostFeedbackSubmitted) {
+        detailItem(feedback, 'Your rating', 'You have already submitted feedback for this campaign.');
+      } else if (data.canReviewHost) {
+        const rate = element('button', 'Rate this host');
+        rate.className = 'secondary';
+        rate.onclick = () => {
+          feedbackCampaignId = campaign.id;
+          $('host-feedback-status').textContent = '';
+          $('host-feedback-form').reset();
+          openDialog($('host-feedback-dialog'), rate);
+        };
+        feedback.append(rate);
+      }
+      if (data.hostDisputeSubmitted) {
+        detailItem(feedback, 'Private dispute', 'Your report is on file for moderator review.');
+      } else if (data.canReviewHost) {
+        const dispute = element('button', 'Report a host concern');
+        dispute.className = 'secondary';
+        dispute.onclick = () => {
+          disputeCampaignId = campaign.id;
+          $('host-dispute-status').textContent = '';
+          $('host-dispute-form').reset();
+          openDialog($('host-dispute-dialog'), dispute);
+        };
+        feedback.append(dispute);
+      }
     }
 
     if (data.isHost && data.sync) {
@@ -759,6 +796,34 @@ $('open-create').onclick = event => {
 };
 $('close-create').onclick = () => dialog.close();
 $('close-report').onclick = () => reportDialog.close();
+$('close-host-feedback').onclick = () => $('host-feedback-dialog').close();
+$('close-host-dispute').onclick = () => $('host-dispute-dialog').close();
+$('host-feedback-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const id = feedbackCampaignId;
+  void act(event.submitter, async () => {
+    await request('/api/draws/' + encodeURIComponent(id) + '/feedback', {
+      rating: Number(form.elements.rating.value), note: form.elements.note.value.trim(),
+    });
+    $('host-feedback-dialog').close();
+    await showCampaignDetails({ id }, $('campaign-details-content'));
+    status('Your anonymous host rating has been submitted.');
+  }, message => { $('host-feedback-status').textContent = message; });
+};
+$('host-dispute-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const id = disputeCampaignId;
+  void act(event.submitter, async () => {
+    await request('/api/draws/' + encodeURIComponent(id) + '/dispute', {
+      category: form.elements.category.value, details: form.elements.details.value.trim(),
+    });
+    $('host-dispute-dialog').close();
+    await showCampaignDetails({ id }, $('campaign-details-content'));
+    status('Your private dispute has been submitted for moderator review.');
+  }, message => { $('host-dispute-status').textContent = message; });
+};
 $('close-campaign').onclick = () => campaignDialog.close();
 $('report-form').onsubmit = event => {
   event.preventDefault();
