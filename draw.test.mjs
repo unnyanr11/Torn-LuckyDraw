@@ -49,6 +49,12 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/024_preserve_mediator_inventory_history.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/025_query_performance_indexes.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/026_append_only_inventory_movements.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/027_refine_query_indexes.sql', import.meta.url), 'utf8'));
+  const { rows: refinedIndexes } = await postgres.query("SELECT indexname FROM pg_indexes WHERE schemaname = 'torn_lucky_draw'");
+  for (const indexName of ['lucky_draw_host_dispute_activity_actor', 'lucky_draw_host_disputes_reporter', 'lucky_draw_host_disputes_reviewed_by', 'lucky_draw_host_feedback_reporter']) {
+    assert.ok(refinedIndexes.some(index => index.indexname === indexName), 'foreign-key index exists: ' + indexName);
+  }
+  assert.ok(!refinedIndexes.some(index => index.indexname === 'lucky_draw_host_disputes_status_created'), 'redundant host dispute status index removed');
   const { rows: movementLedgerTable } = await postgres.query("SELECT tablename FROM pg_tables WHERE schemaname = 'torn_lucky_draw' AND tablename = 'inventory_movements'");
   assert.equal(movementLedgerTable.length, 1, 'append-only inventory movement ledger table exists');
   const { rows: performanceIndexes } = await postgres.query("SELECT indexname FROM pg_indexes WHERE schemaname = 'torn_lucky_draw'");
