@@ -272,7 +272,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   const reminderAgain = await handlerForRefunds.processRefundReminders(Date.now());
   assert.deepEqual(reminderAgain, { reminded: 0, escalated: 0 });
   const { rows: [hostReminder] } = await postgres.query(
-    "SELECT event_type FROM torn_lucky_draw.notifications WHERE campaign_id = $1 AND player_id = 1 AND event_type = 'refund_reminder_insufficient-receipt'",
+    "SELECT event_type FROM torn_lucky_draw.notifications WHERE campaign_id = $1 AND player_id = 4317919 AND event_type = 'refund_reminder_insufficient-receipt'",
     [insufficientCampaign.id],
   );
   assert.ok(hostReminder);
@@ -293,8 +293,10 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(verifiedRefund.refund_received_log_id, 'refund-log-verified-1');
   const hostRefundDetails = await (await fetch(base + '/api/draws/' + insufficientCampaign.id, { headers: { cookie: host } })).json();
   const playerRefundDetails = await (await fetch(base + '/api/draws/' + insufficientCampaign.id, { headers: { cookie: player } })).json();
-  assert.match(hostRefundDetails.refunds[0].refund_token, /^RF-[A-F0-9]{20}$/);
-  assert.ok(hostRefundDetails.refunds[0].refund_verified_at);
+  assert.equal(hostRefundDetails.refunds[0].refund_token, null, 'the host cannot use a mediator refund token');
+  const adminRefundDetails = await (await fetch(base + '/api/draws/' + insufficientCampaign.id, { headers: { cookie: unnyanAdmin } })).json();
+  assert.match(adminRefundDetails.refunds[0].refund_token, /^RF-[A-F0-9]{20}$/);
+  assert.ok(adminRefundDetails.refunds[0].refund_verified_at);
   assert.equal(playerRefundDetails.refunds.length, 1);
   assert.ok(playerRefundDetails.refunds[0].refund_verified_at);
   assert.equal(playerRefundDetails.refunds[0].refund_token, undefined);
