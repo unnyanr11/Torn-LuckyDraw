@@ -385,6 +385,56 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { processed: true, refunds, reminders, prizes });
       }
 
+      const adminDisputesPath = '/api/admin/host-disputes';
+      if ((req.method === 'GET' && pathname === adminDisputesPath) ||
+          (req.method === 'POST' && /^\\/api\\/admin\\/host-disputes\\/[0-9a-f-]{36}\\/review$/i.test(pathname))) {
+        stage = 'admin_host_disputes';
+        if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'Administrator access required.');
+        if (req.method === 'GET') {
+          const statusFilter = url.searchParams.get('status') ?? 'all';
+          if (!['all', 'open', 'under_review', 'substantiated', 'unsubstantiated'].includes(statusFilter)) {
+            throw new RequestError(400, 'Invalid dispute status filter.');
+          }
+          const { rows } = await db.query(`
+            SELECT d.id, d.campaign_id, c.title AS campaign_title,
+                   d.reporter_id, d.host_id, coalesce(h.player_name, 'Torn player') AS host_name,
+                   d.category, d.details, d.status, d.admin_note, d.created_at,
+                   d.reviewed_at, d.reviewed_by
+              FROM torn_lucky_draw.host_disputes d
+              JOIN torn_lucky_draw.campaigns c ON c.id = d.campaign_id
+              LEFT JOIN torn_lucky_draw.accounts h ON h.player_id = d.host_id
+             WHERE ($1 = 'all' OR d.status = $1)
+             ORDER BY CASE d.status WHEN 'open' THEN 0 WHEN 'under_review' THEN 1 ELSE 2 END,
+                      d.created_at DESC
+             LIMIT 100
+          `, [statusFilter]);
+          return send(200, { disputes: rows });
+        }
+        const match = /^\\/api\\/admin\\/host-disputes\\/([0-9a-f-]{36})\\/review$/i.exec(pathname);
+        const body = await readJson(req);
+        const status = body.status;
+        const note = typeof body.adminNote === 'string' ? body.adminNote.trim() : '';
+        if (!['under_review', 'substantiated', 'unsubstantiated'].includes(status)) {
+          throw new RequestError(400, 'Choose a valid moderation outcome.');
+        }
+        if (note.length > 2000) throw new RequestError(400, 'Moderator note must be 2000 characters or fewer.');
+        const { rows: [updated] } = await db.transaction(async tx => {
+          const { rows: [existing] } = await tx.query(
+            'SELECT id FROM torn_lucky_draw.host_disputes WHERE id = $1 FOR UPDATE', [match[1]],
+          );
+          if (!existing) throw new RequestError(404, 'Dispute not found.');
+          return tx.query(`
+            UPDATE torn_lucky_draw.host_disputes
+               SET status = $2, admin_note = $3,
+                   reviewed_at = CASE WHEN $2 = 'under_review' THEN NULL ELSE now() END,
+                   reviewed_by = $4
+             WHERE id = $1
+             RETURNING id, status, reviewed_at, reviewed_by
+          `, [match[1], status, note, viewer.id]);
+        });
+        return send(200, { dispute: updated });
+      }
+
       if (req.method === 'GET' && pathname === '/api/draws') {
         stage = 'draw_list';
         await processDue(now);
@@ -416,7 +466,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
           ) draw
         `, [viewer?.id ?? 0, url.searchParams.get('draw'), now]);
-        return send(200, { viewer, campaigns: rows.map(row => row.campaign) });
+        return send(200, { viewer, isAdmin: Boolean(viewer && adminIds.has(String(viewer.id))), campaigns: rows.map(row => row.campaign) });
       }
 
       const hostProfileMatch = /^\/api\/hosts\/(\d+)$/.exec(pathname);
