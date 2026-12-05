@@ -807,7 +807,8 @@ $('host-feedback-form').onsubmit = event => {
       rating: Number(form.elements.rating.value), note: form.elements.note.value.trim(),
     });
     $('host-feedback-dialog').close();
-    await showCampaignDetails({ id }, $('campaign-details-content'));
+    $('campaign-dialog').close();
+    await showCampaignDetails({ id }, $('draws'));
     status('Your anonymous host rating has been submitted.');
   }, message => { $('host-feedback-status').textContent = message; });
 };
@@ -820,7 +821,8 @@ $('host-dispute-form').onsubmit = event => {
       category: form.elements.category.value, details: form.elements.details.value.trim(),
     });
     $('host-dispute-dialog').close();
-    await showCampaignDetails({ id }, $('campaign-details-content'));
+    $('campaign-dialog').close();
+    await showCampaignDetails({ id }, $('draws'));
     status('Your private dispute has been submitted for moderator review.');
   }, message => { $('host-dispute-status').textContent = message; });
 };
