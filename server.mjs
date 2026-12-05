@@ -447,9 +447,11 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             (SELECT count(*) FROM (
               SELECT player_id FROM torn_lucky_draw.entries e WHERE e.campaign_id = c.id
               UNION SELECT player_id FROM torn_lucky_draw.enrollments n WHERE n.campaign_id = c.id
+              UNION SELECT sender_player_id AS player_id FROM torn_lucky_draw.receipts r WHERE r.campaign_id = c.id
+              UNION SELECT player_id FROM torn_lucky_draw.submissions s WHERE s.campaign_id = c.id
             ) participants)::integer AS participant_count
           FROM torn_lucky_draw.campaigns c WHERE c.creator_id = $1
-          ORDER BY COALESCE(c.drawn_at, c.cancelled_at, c.closes_at, 0) DESC, c.id DESC LIMIT 20
+          ORDER BY COALESCE(c.drawn_at, c.cancelled_at, c.closes_at, 0) DESC, c.id DESC LIMIT 21
         `, [hostId]);
         const { rows: recentRefunds } = await db.query(`
           SELECT c.title, r.refund_verified_at AS verified_at
@@ -472,7 +474,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               overduePrizes: Number(stats.overdue_prizes), pendingPrizes: Number(stats.pending_prizes),
             },
           },
-          campaigns, recentRefunds, campaignsLimit: 20,
+          campaigns: campaigns.slice(0, 20), recentRefunds, campaignsLimit: 20, campaignsHasMore: campaigns.length > 20,
         });
       }
 
