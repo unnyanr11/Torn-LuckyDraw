@@ -717,3 +717,24 @@ dialog form button { justify-self: start; }
   .landing-actions button { padding-inline: .5rem; }
   .landing-proofline { gap: .5rem .8rem; font-size: .72rem; }
 }
+
+
+/* Host accountability and private administrator report review. */
+#admin-reports-dialog {
+  width: min(94vw, 760px); max-height: 88vh; overflow: auto;
+  padding: 1.25rem; color: inherit; background: #14151d;
+}
+#admin-reports-dialog::backdrop { background: #05060bdc; backdrop-filter: blur(7px); }
+#admin-reports-list { display: grid; gap: .75rem; }
+.admin-report-card {
+  display: grid; gap: .55rem; padding: 1rem;
+  border: 1px solid #ffffff1c; border-radius: 12px; background: #ffffff06;
+}
+.admin-report-card h3 { font-size: .98rem; }
+.admin-report-card p { color: #bfc1ce; font-size: .84rem; line-height: 1.6; white-space: pre-wrap; }
+.admin-report-card p:first-of-type { color: #9296a6; font-size: .76rem; }
+.admin-report-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+@media (max-width: 560px) {
+  #admin-reports-dialog { padding: 1rem; }
+  #admin-reports-dialog .dialog-head { align-items: flex-start; }
+}
