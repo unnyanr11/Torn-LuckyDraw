@@ -380,7 +380,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         await processTransferCampaigns(now);
         const refunds = await processRefundVerifications(now);
         const reminders = await processRefundReminders(now);
-        const reminders = await processRefundReminders(now);
         const prizes = await processPrizeVerifications(now);
         return send(200, { processed: true, refunds, reminders, prizes });
       }
