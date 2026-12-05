@@ -177,16 +177,24 @@ async function loadAdminMediator() {
       : 'Unnyan must sign in with his Torn API key before item log synchronization can work.';
     const poolAllocations = Array.isArray(data.poolAllocations) ? data.poolAllocations : [];
     if (poolAllocations.length) {
-      const heading = element('h3', 'Private cash-pool allocations');
-      root.append(heading, element('p', 'Administrator-only financial ledger. These values are never included in participant campaign pages.'));
+      root.append(element('h3', 'Private cash-pool allocations'), element('p', 'Administrator-only financial ledger. These values are never included in participant campaign pages.'));
       for (const allocation of poolAllocations) {
         const ledgerCard = element('article', '');
         ledgerCard.className = 'admin-dispute-card admin-mediator-card';
         ledgerCard.append(
           element('h3', allocation.title),
           element('p', 'Host: ' + (allocation.host_name || 'Torn player') + ' [' + allocation.creator_id + ']'),
-          element('p', 'Total verified cash entries: 
-      const card = element('article', '');
+          element('p', 'Total verified cash entries: ' + Number(allocation.total_entry_value).toLocaleString()),
+          element('p', 'Winner distribution (' + allocation.distribution_percentage + '%): ' + Number(allocation.winner_distributed_value).toLocaleString()),
+          element('p', 'Remaining amount: ' + Number(allocation.remaining_value).toLocaleString()),
+          element('p', 'Unnyan share (20% of remainder): ' + Number(allocation.mediator_share_value).toLocaleString()),
+          element('p', 'Host share (80% of remainder): ' + Number(allocation.host_share_value).toLocaleString())
+        );
+        root.append(ledgerCard);
+      }
+    }
+    if (!data.campaigns.length) root.append(element('p', 'No item-based campaigns are currently using the mediator.'));
+    for (const campaign of data.campaigns) {
       card.className = 'admin-dispute-card admin-mediator-card';
       card.append(element('h3', campaign.title),
         element('p', 'Host: ' + (campaign.host_name || 'Torn player') + ' [ ' + campaign.creator_id + ' ]'),
