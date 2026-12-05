@@ -624,3 +624,16 @@ dialog form button { justify-self: start; }
   .mediator-history-tools button { justify-self: start; }
   .mediator-history-pagination { justify-content: space-between; }
 }
+
+
+.mediator-reconciliation-card {
+  padding: 14px 16px;
+  margin: 12px 0 20px;
+  border: 1px solid var(--border, #34443d);
+  border-radius: 12px;
+  background: var(--surface, rgba(255,255,255,.025));
+}
+.mediator-reconciliation-card h3 { margin: 0 0 8px; }
+.mediator-reconciliation-card p { margin: 5px 0; }
+.mediator-reconciliation-ok { border-left: 3px solid #55bd83; }
+.mediator-reconciliation-warning { border-left: 3px solid #e3a54e; }
