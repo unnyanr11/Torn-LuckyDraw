@@ -928,6 +928,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   };
   handler.processDue = processDue;
   handler.processTransferCampaigns = processTransferCampaigns;
+  handler.processRefundVerifications = processRefundVerifications;
   return handler;
 }
 
@@ -948,10 +949,18 @@ export function createApp(options) {
     try { await handler.processTransferCampaigns(); } catch { console.error('Could not process transfer campaigns.'); }
     finally { transferProcessing = false; }
   }, 60000).unref();
+  let refundProcessing = false;
+  const refundInterval = setInterval(async () => {
+    if (refundProcessing) return;
+    refundProcessing = true;
+    try { await handler.processRefundVerifications(); } catch { console.error('Could not verify refund receipt logs.'); }
+    finally { refundProcessing = false; }
+  }, 60000).unref();
 
   server.on('close', () => {
     clearInterval(interval);
     clearInterval(transferInterval);
+    clearInterval(refundInterval);
   });
   return server;
 }
