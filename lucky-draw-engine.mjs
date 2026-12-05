@@ -66,11 +66,11 @@ export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity, ent
 
 async function queueCampaignRefunds(tx, campaignId, reason) {
   const { rows: [campaign] } = await tx.query(
-    'SELECT creator_id, mediator_player_id, entry_item FROM torn_lucky_draw.campaigns WHERE id = $1',
+    'SELECT creator_id, mediator_player_id, entry_item, mediator_enabled FROM torn_lucky_draw.campaigns WHERE id = $1',
     [campaignId],
   );
-  const refundFrom = String(campaign?.entry_item ?? 'Cash').toLowerCase() === 'cash'
-    ? campaign?.creator_id : campaign?.mediator_player_id;
+  const refundFrom = campaign?.mediator_enabled && String(campaign?.entry_item ?? 'Cash').toLowerCase() !== 'cash'
+    ? campaign?.mediator_player_id : campaign?.creator_id;
   const { rows } = await tx.query(
     "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $2 WHERE campaign_id = $1 AND state = 'counted' RETURNING *",
     [campaignId, reason],
