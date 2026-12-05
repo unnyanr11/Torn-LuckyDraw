@@ -462,6 +462,48 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { processed: true, mediatorDeposits, refunds, reminders, prizes });
       }
 
+      if (req.method === 'GET' && pathname === '/api/admin/mediator/inventory-history') {
+        stage = 'admin_mediator_history';
+        if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'Administrator access required.');
+        const rawLimit = Number(url.searchParams.get('limit') ?? 50);
+        const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+        const limit = Number.isInteger(rawLimit) ? Math.max(1, Math.min(100, rawLimit)) : 50;
+        const offset = Number.isInteger(rawOffset) ? Math.max(0, Math.min(10000000, rawOffset)) : 0;
+        const search = String(url.searchParams.get('q') ?? '').trim().slice(0, 120);
+        const movementType = String(url.searchParams.get('type') ?? 'all');
+        const allowedTypes = new Set(['all', 'received_entry', 'received_prize_deposit', 'reserved_for_winner', 'refund_awaiting_verification', 'refund_verified', 'prize_delivered']);
+        if (!allowedTypes.has(movementType)) throw new RequestError(400, 'Invalid inventory movement type.');
+        const values = [search ? '%' + search.replace(/[\\%_]/g, '\\      if (req.method === 'GET' && pathname === '/api/admin/mediator/campaigns') {') + '%' : '', movementType];
+        const where = `
+          ($1 = '' OR concat_ws(' ', movement.item_name, movement.item_id::text,
+            movement.campaign_title, movement.campaign_id::text, account.player_name,
+            movement.counterparty_player_id::text, movement.transaction_id,
+            movement.source_transaction_id, movement.status, movement.details,
+            movement.movement_type) ILIKE $1 ESCAPE '\\\\')
+          AND ($2 = 'all' OR movement.movement_type = $2)
+        `;
+        const { rows: [count] } = await db.query(`
+          SELECT count(*)::integer AS total
+            FROM torn_lucky_draw.inventory_movements movement
+            LEFT JOIN torn_lucky_draw.accounts account ON account.player_id = movement.counterparty_player_id
+           WHERE ${where}
+        `, values);
+        const { rows } = await db.query(`
+          SELECT movement.occurred_at, movement.movement_type, movement.item_id,
+                 movement.item_name, movement.quantity, movement.campaign_id,
+                 movement.campaign_title, movement.counterparty_player_id,
+                 coalesce(account.player_name, 'Torn #' || movement.counterparty_player_id::text) AS counterparty_name,
+                 movement.transaction_id, movement.source_transaction_id,
+                 movement.status, movement.details
+            FROM torn_lucky_draw.inventory_movements movement
+            LEFT JOIN torn_lucky_draw.accounts account ON account.player_id = movement.counterparty_player_id
+           WHERE ${where}
+           ORDER BY movement.occurred_at DESC, movement.id DESC
+           LIMIT $3 OFFSET $4
+        `, [...values, limit, offset]);
+        return send(200, { transactions: rows, total: count.total, limit, offset, hasMore: offset + rows.length < Number(count.total) });
+      }
+
       if (req.method === 'GET' && pathname === '/api/admin/mediator/campaigns') {
         stage = 'admin_mediator';
         if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'Administrator access required.');
