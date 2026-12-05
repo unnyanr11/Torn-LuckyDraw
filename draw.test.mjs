@@ -51,6 +51,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/026_append_only_inventory_movements.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/027_refine_query_indexes.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/028_prevent_duplicate_torn_transfer_logs.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/029_block_inventory_ledger_truncate.sql', import.meta.url), 'utf8'));
   const { rows: refinedIndexes } = await postgres.query("SELECT indexname FROM pg_indexes WHERE schemaname = 'torn_lucky_draw'");
   for (const indexName of ['lucky_draw_host_dispute_activity_actor', 'lucky_draw_host_disputes_reporter', 'lucky_draw_host_disputes_reviewed_by', 'lucky_draw_host_feedback_reporter']) {
     assert.ok(refinedIndexes.some(index => index.indexname === indexName), 'foreign-key index exists: ' + indexName);
@@ -374,6 +375,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(ledgerDeposit?.transaction_id, 'mediator-deposit-1', 'ledger preserves prize deposit Torn log ID');
   assert.equal(ledgerEntry?.transaction_id, 'receipt-1', 'ledger retains the Torn transaction ID');
   await assert.rejects(postgres.query("UPDATE torn_lucky_draw.inventory_movements SET quantity = 999 WHERE movement_key = $1", ['entry:' + transferCampaign.id + ':receipt-1:206']), /append-only/);
+  await assert.rejects(postgres.exec('TRUNCATE torn_lucky_draw.inventory_movements'), /TRUNCATE is prohibited/, 'bulk truncation cannot erase the append-only inventory ledger');
   await postgres.query(
     'UPDATE torn_lucky_draw.campaigns SET drawn_at = $2 WHERE id = $1',
     [transferCampaign.id, Date.now() - 60 * 86400000],
