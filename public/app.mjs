@@ -52,7 +52,7 @@ async function loadAdminReports(open = false) {
       const card = element('article', '');
       card.className = 'admin-report-card';
       const title = element('h3', report.campaign_title + ' · ' + (report.status === 'pending' ? 'Pending review' : report.status === 'reviewed_action' ? 'Action recorded' : 'Reviewed · no action'));
-      const meta = element('p', 'Reported by ' + (report.reporter_name || report.reporter_id) + ' · Host ' + (report.host_name || report.host_id) + ' [' + report.host_id + '] · ' + new Date(Number(report.created_at)).toLocaleString());
+      const meta = element('p', 'Reported by ' + (report.reporter_name || report.reporter_id) + ' · Host ' + (report.host_name || report.host_id) + ' [' + report.host_id + '] · ' + new Date(report.created_at).toLocaleString());
       const details = element('p', report.details);
       card.append(title, meta, details);
       if (report.status !== 'pending') {
