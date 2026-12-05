@@ -11,6 +11,7 @@ let currentViewer;
 let currentCampaigns;
 let campaignPageOpened = false;
 const viewStateKey = 'lucky-draw-view:' + location.pathname + location.search;
+const firstVisitPromptKey = 'lucky-draw-auth-prompt-seen';
 let savedViewState = {};
 try { savedViewState = JSON.parse(sessionStorage.getItem(viewStateKey) || '{}'); } catch {}
 let filter = ['all', 'open', 'closed'].includes(savedViewState.filter) ? savedViewState.filter : 'all';
@@ -592,6 +593,16 @@ async function refresh() {
   currentViewer = viewer;
   if (viewer) loadNotifications(false).catch(() => {});
   if (viewer && $('signin-dialog')?.open) $('signin-dialog').close();
+  if (viewer) {
+    try { localStorage.setItem(firstVisitPromptKey, '1'); } catch {}
+  } else {
+    let showWelcome = false;
+    try { showWelcome = localStorage.getItem(firstVisitPromptKey) !== '1'; } catch { showWelcome = true; }
+    if (showWelcome && !$('signin-dialog').open) {
+      showRegistration(false);
+      $('signin-dialog').showModal();
+    }
+  }
   currentCampaigns = campaigns;
   renderDraws();
   if (isCampaignPage) {
@@ -671,9 +682,16 @@ function showRegistration(registering) {
 }
 $('show-register').onclick = () => showRegistration(true);
 $('show-login').onclick = () => showRegistration(false);
-$('close-signin').onclick = () => $('signin-dialog').close();
+function dismissSignin() {
+  try { localStorage.setItem(firstVisitPromptKey, '1'); } catch {}
+  if ($('signin-dialog').open) $('signin-dialog').close();
+}
+$('close-signin').onclick = dismissSignin;
+$('signin-dialog').addEventListener('close', () => {
+  try { localStorage.setItem(firstVisitPromptKey, '1'); } catch {}
+});
 $('signin-dialog').addEventListener('click', event => {
-  if (event.target === $('signin-dialog')) $('signin-dialog').close();
+  if (event.target === $('signin-dialog')) dismissSignin();
 });
 $('register').onsubmit = event => {
   event.preventDefault();
