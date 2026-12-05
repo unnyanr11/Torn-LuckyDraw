@@ -106,8 +106,6 @@ test('free entries are durable across sessions and the scheduled result is publi
   const hostDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: host } });
   const hostDetails = await hostDetailsResponse.json();
   assert.equal(hostDetails.entryToken, transferCampaign.entryToken);
-  const enrollmentResponse = await post('/api/draws/' + transferCampaign.id + '/enroll', {}, player);
-  assert.equal(enrollmentResponse.status, 200);
   const publicDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id);
   const publicDetails = await publicDetailsResponse.json();
   assert.equal(publicDetails.entryToken, null);
@@ -115,23 +113,22 @@ test('free entries are durable across sessions and the scheduled result is publi
   const participantDetailsResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
   const participantDetails = await participantDetailsResponse.json();
   assert.equal(participantDetails.entryToken, transferCampaign.entryToken);
-  assert.equal(participantDetails.enrolled, false);
-  const synced = await post('/api/draws/' + transferCampaign.id + '/sync', {}, host);
-  assert.equal(synced.status, 200);
-  const syncResult = await synced.json();
-  assert.equal(syncResult.counted, 1);
-  const { rows: [countedReceipt] } = await postgres.query(
-    'SELECT state FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND log_id = $2',
-    [transferCampaign.id, 'receipt-1'],
-  );
-  assert.equal(countedReceipt.state, 'counted');
-  const { rows: [submission] } = await postgres.query(
-    'SELECT player_id, quantity, status FROM torn_lucky_draw.submissions WHERE campaign_id = $1',
+  assert.equal(participantDetails.enrolled, true);
+  assert.equal(participantDetails.participation.state, 'successful');
+  assert.equal(participantDetails.participation.transfer.assets[0].quantity, 10);
+  assert.equal((await post('/api/draws/' + transferCampaign.id + '/sync', {}, host)).status, 404);
+  const { rows: [receiptCount] } = await postgres.query(
+    'SELECT count(*)::integer AS count FROM torn_lucky_draw.receipts WHERE campaign_id = $1',
     [transferCampaign.id],
   );
-  assert.equal(submission.player_id, 2);
-  assert.equal(submission.quantity, 10);
-  assert.equal(submission.status, 'approved');
+  assert.equal(receiptCount.count, 0);
+  // Seed only the derived verified entrant needed to exercise the independent draw-finalization path.
+  await postgres.query(`
+    INSERT INTO torn_lucky_draw.submissions (
+      id, campaign_id, player_id, player_name, quantity, tickets, transfer_reference,
+      evidence, status, created_at
+    ) VALUES ($1, $2, 2, 'Player 2', 10, 1, 'test-fixture', 'test fixture only', 'approved', $3)
+  `, ['00000000-0000-4000-8000-000000000001', transferCampaign.id, Date.now()]);
   const closedAt = Date.now() - 1000;
   await postgres.query('UPDATE torn_lucky_draw.campaigns SET closes_at = $2 WHERE id = $1', [transferCampaign.id, closedAt]);
   await postgres.query(
