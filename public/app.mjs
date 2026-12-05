@@ -976,7 +976,12 @@ $('create').onsubmit = event => {
     await refresh();
   }, message => { $('create-status').textContent = message; });
 };
-refresh().catch(error => {
+refresh().then(() => {
+  if (location.pathname === '/host') {
+    const playerId = new URL(location.href).searchParams.get('id');
+    if (playerId) void showHostProfile(playerId);
+  }
+}).catch(error => {
   status(error.message);
   $('draws').replaceChildren();
 });
