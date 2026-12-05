@@ -44,6 +44,35 @@ async function readJson(req) {
   throw new RequestError(400, 'Invalid JSON.');
 }
 
+async function readBinary(req, limit) {
+  const declared = Number(req.headers['content-length'] ?? 0);
+  if (declared > limit) throw new RequestError(413, 'Evidence files must be 8 MB or smaller.');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new RequestError(413, 'Evidence files must be 8 MB or smaller.');
+    chunks.push(chunk);
+  }
+  if (!size) throw new RequestError(400, 'Choose a file to upload.');
+  return Buffer.concat(chunks, size);
+}
+
+function evidenceFileType(type, bytes) {
+  if (type === 'application/pdf') return bytes.subarray(0, 5).toString('ascii') === '%PDF-';
+  if (type === 'image/jpeg') return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (type === 'image/png') return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  if (type === 'image/webp') return bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+  return false;
+}
+
+const evidenceExtension = Object.freeze({
+  'application/pdf': 'pdf',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+});
+
 export async function verifyTornIdentity(key, fetcher = fetch) {
   if (typeof key !== 'string' || !/^[A-Za-z0-9]{16}$/.test(key)) {
     throw new RequestError(400, 'Enter a valid 16-character Torn API key.');
@@ -63,7 +92,7 @@ export async function verifyTornIdentity(key, fetcher = fetch) {
   return { id, name };
 }
 
-export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false, credentialSecret = process.env.LUCKY_DRAW_KEY_ENCRYPTION_SECRET, torn = tornGet }) {
+export function createRequestHandler({ database: db, origin, verify = verifyTornIdentity, serveAssets = false, credentialSecret = process.env.LUCKY_DRAW_KEY_ENCRYPTION_SECRET, torn = tornGet, storageBaseUrl = process.env.SUPABASE_URL ?? 'https://qqbjuuxdktkbarcrzxjm.supabase.co', storageSecretKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY, storageFetch = fetch }) {
   const assets = serveAssets ? loadAssets() : new Map();
   const cookie = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
   const adminIds = new Set(String(process.env.LUCKY_DRAW_ADMIN_IDS ?? '').split(',').map(value => value.trim()).filter(value => /^\d+$/.test(value)));
