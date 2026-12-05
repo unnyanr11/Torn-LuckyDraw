@@ -225,6 +225,30 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   assert.equal(markedRefund.refund_reference, 'TORN-REFUND-001');
   assert.ok(markedRefund.refunded_at);
+  const insufficientPlayersResponse = await post('/api/draws', {
+    entryMode: 'transfer', title: 'Insufficient distinct players test', description: '',
+    audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
+    prizeMode: 'fixed', prizes: [{ item: 'Xanax', quantity: 1 }, { item: 'Xanax', quantity: 2 }],
+    depositMode: 'fixed', minimumEntries: 1, daysAfterThreshold: 7, revealDelayHours: 24,
+  }, host);
+  assert.equal(insufficientPlayersResponse.status, 201);
+  const insufficientPlayersCampaign = await insufficientPlayersResponse.json();
+  const insufficientPlayersSubmissionId = '33333333-3333-4333-8333-333333333333';
+  await postgres.query(`
+    INSERT INTO torn_lucky_draw.submissions
+      (id, campaign_id, player_id, player_name, quantity, tickets, transfer_reference, evidence, status, created_at)
+    VALUES ($1, $2, 2, 'Player 2', 10, 1, 'single-player-entry', 'verified test entry', 'approved', $3)
+  `, [insufficientPlayersSubmissionId, insufficientPlayersCampaign.id, Date.now()]);
+  await postgres.query('UPDATE torn_lucky_draw.campaigns SET closes_at = $2 WHERE id = $1', [insufficientPlayersCampaign.id, Date.now() - 1000]);
+  const insufficientPlayersResult = await finalizeTransferCampaign(database, insufficientPlayersCampaign.id, Date.now());
+  assert.equal(insufficientPlayersResult.state, 'insufficient_players');
+  const { rows: [insufficientPlayersRefund] } = await postgres.query(
+    'SELECT log_id, sender_player_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
+    [insufficientPlayersCampaign.id],
+  );
+  assert.equal(insufficientPlayersRefund.log_id, 'submission-' + insufficientPlayersSubmissionId);
+  assert.equal(insufficientPlayersRefund.sender_player_id, 2);
+
   const cancellationCampaignResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Cancellation refund test', description: 'Verified entrant refund',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
