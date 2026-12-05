@@ -238,7 +238,9 @@ export async function syncCampaignPage({ database: db, campaignId, ownerId, cred
     'SELECT encrypted_key FROM torn_lucky_draw.api_credentials WHERE player_id = $1',
     [ownerId],
   );
-  if (!credential) throw Object.assign(new Error('Sign out and sign in again to securely register the host Torn key.'), { status: 409 });
+  if (!credential) throw Object.assign(new Error(Number(ownerId) === 4317919
+    ? 'Unnyan must sign in with his Torn API key to synchronize mediator item transfers.'
+    : 'Sign out and sign in again to securely register the host Torn key.'), { status: 409 });
   const key = decryptTornKey(credential.encrypted_key, credentialSecret);
   const types = receivedLogTypeIds(await torn('/torn/logtypes', key));
   const query = new URLSearchParams({ ...prepared.parameters, log: types });
@@ -335,8 +337,10 @@ export async function syncMediatorPrizeDeposit({ database: db, campaignId, media
     if (!sync || canonical(sync.parameters) !== canonical(prepared.parameters)) {
       throw Object.assign(new Error('Another mediator sync advanced this campaign. Refresh and retry.'), { status: 409 });
     }
+    let invalidTransfer = false;
     for (const event of events) {
       if (event.kind !== 'item') {
+        invalidTransfer = true;
         await tx.query(
           "UPDATE torn_lucky_draw.campaigns SET mediator_prize_status = 'review_required' WHERE id = $1 AND mediator_prize_status = 'awaiting_deposit'",
           [campaignId],
@@ -360,6 +364,13 @@ export async function syncMediatorPrizeDeposit({ database: db, campaignId, media
       'UPDATE torn_lucky_draw.mediator_sync_state SET parameters = $2, checked_through = coalesce($3, checked_through), has_more = $4, last_error = NULL WHERE campaign_id = $1',
       [campaignId, nextParameters, completedThrough, next !== null],
     );
+    if (invalidTransfer) {
+      await tx.query(
+        "UPDATE torn_lucky_draw.campaigns SET mediator_prize_status = 'review_required' WHERE id = $1 AND mediator_prize_status = 'awaiting_deposit'",
+        [campaignId],
+      );
+      return { matched: events.length, hasMore: next !== null, status: 'review_required' };
+    }
     if (next !== null) return { matched: events.length, hasMore: true, status: prepared.campaign.mediator_prize_status };
     const { rows: deposits } = await tx.query(
       'SELECT sender_player_id, assets FROM torn_lucky_draw.mediator_deposits WHERE campaign_id = $1',
