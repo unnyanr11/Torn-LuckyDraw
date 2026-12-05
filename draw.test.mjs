@@ -117,6 +117,14 @@ test('free entries are durable across sessions and the scheduled result is publi
     await postgres.close();
   });
   const base = 'http://127.0.0.1:' + server.address().port;
+  const healthResponse = await fetch(base + '/api/health');
+  assert.equal(healthResponse.status, 200);
+  const healthPayload = await healthResponse.json();
+  assert.equal(healthPayload.status, 'ok');
+  assert.equal(healthPayload.database, 'reachable');
+  assert.ok(Number.isFinite(healthPayload.databaseLatencyMs));
+  assert.equal(healthResponse.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.equal(healthResponse.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
   const post = (path, body, cookie = '', requestOrigin = origin) => fetch(base + path, {
     method: 'POST',
     headers: { origin: requestOrigin, cookie, 'Content-Type': 'application/json' },
