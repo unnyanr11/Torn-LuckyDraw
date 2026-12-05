@@ -239,6 +239,44 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(playerRefundDetails.refunds.length, 1);
   assert.ok(playerRefundDetails.refunds[0].refund_verified_at);
   assert.equal(playerRefundDetails.refunds[0].refund_token, undefined);
+  const cancellationResponse = await post('/api/draws', {
+    entryMode: 'transfer', title: 'Cancellation notification test', description: '',
+    audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
+    prizeMode: 'pool', prizes: [{ percentage: 50 }],
+    depositMode: 'fixed', minimumEntries: 1, daysAfterThreshold: 7, revealDelayHours: 48,
+  }, host);
+  assert.equal(cancellationResponse.status, 201);
+  const cancellationCampaign = await cancellationResponse.json();
+  await postgres.query(
+    'INSERT INTO torn_lucky_draw.enrollments (campaign_id, player_id, player_name, enrolled_at) VALUES ($1, 3, $2, $3)',
+    [cancellationCampaign.id, 'Player 3', Date.now()],
+  );
+  await postgres.query(`
+    INSERT INTO torn_lucky_draw.receipts
+      (campaign_id, log_id, sender_player_id, received_at, kind, assets, message, state, reason)
+    VALUES ($1, 'cancel-receipt-1', 2, $2, 'item', $3, 'entry', 'counted', 'Verified')
+  `, [cancellationCampaign.id, Date.now(), JSON.stringify([{ item_id: 206, quantity: 10 }])]);
+  const cancellationResult = await post('/api/draws/' + cancellationCampaign.id + '/cancel', { note: 'Host cannot continue this campaign.' }, host);
+  assert.equal(cancellationResult.status, 200);
+  const cancellationSummary = await cancellationResult.json();
+  assert.equal(cancellationSummary.cancelled, true);
+  assert.equal(cancellationSummary.refundsQueued, 1);
+  assert.equal(cancellationSummary.participantsNotified, 2);
+  const { rows: cancellationNotifications } = await postgres.query(
+    "SELECT player_id, event_type FROM torn_lucky_draw.notifications WHERE campaign_id = $1 ORDER BY player_id",
+    [cancellationCampaign.id],
+  );
+  assert.deepEqual(cancellationNotifications, [
+    { player_id: 2, event_type: 'campaign_cancelled' },
+    { player_id: 3, event_type: 'campaign_cancelled' },
+  ]);
+  const playerNotifications = await (await fetch(base + '/api/notifications', { headers: { cookie: player } })).json();
+  assert.ok(playerNotifications.notifications.some(n => n.campaign_id === cancellationCampaign.id && n.event_type === 'campaign_cancelled'));
+  const cancellationDetails = await (await fetch(base + '/api/draws/' + cancellationCampaign.id, { headers: { cookie: player } })).json();
+  assert.equal(cancellationDetails.refunds.length, 1);
+  assert.equal(cancellationDetails.refunds[0].refund_token, undefined);
+  assert.ok(cancellationDetails.campaign.cancelled_at);
+  assert.ok(cancellationDetails.events.some(event => event.event_type === 'campaign_cancelled'));
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
   const other = await post('/api/draws', { ...draw, closesAt: draw.closesAt + 60_000 }, player);
