@@ -385,7 +385,7 @@ test('free entries are durable across sessions and the scheduled result is publi
     '/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/verify', {}, player,
   );
   assert.equal(refundVerification.status, 200);
-  assert.equal((await refundVerification.json()).verified, true);
+  assert.equal((await refundVerification.json()).refunded, true);
   const { rows: [cancelledSubmission] } = await postgres.query(
     'SELECT refunded_at, refund_reference FROM torn_lucky_draw.submissions WHERE id = $1',
     [submissionId],
