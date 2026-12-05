@@ -253,6 +253,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   assert.equal(markedRefund.refund_reference, 'TORN-REFUND-001');
   assert.ok(markedRefund.refunded_at);
+  assert.equal((await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'TORN-REFUND-002' }, host)).status, 404);
   const insufficientPlayersResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Insufficient distinct players test', description: '',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
@@ -293,6 +294,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   `, [submissionId, cancellationCampaign.id, Date.now()]);
   const cancelled = await post('/api/draws/' + cancellationCampaign.id + '/cancel', { note: 'Host cancelled for testing.' }, host);
   assert.equal(cancelled.status, 200);
+  assert.equal((await post('/api/draws/' + cancellationCampaign.id + '/cancel', { note: 'Duplicate cancellation attempt.' }, host)).status, 409);
+  assert.equal((await post('/api/draws/' + cancellationCampaign.id + '/pause', {}, host)).status, 409);
   const { rows: [queuedCancellationRefund] } = await postgres.query(
     'SELECT log_id, sender_player_id, kind, assets FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
     [cancellationCampaign.id],
@@ -310,6 +313,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   assert.ok(cancelledSubmission.refunded_at);
   assert.equal(cancelledSubmission.refund_reference, 'CANCEL-REFUND-001');
+  assert.equal((await post('/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/mark', { reference: 'CANCEL-REFUND-002' }, host)).status, 404);
 
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
