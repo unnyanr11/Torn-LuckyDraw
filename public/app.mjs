@@ -566,7 +566,7 @@ async function showCampaignDetails(draw, trigger) {
     if (campaign.entry_mode === 'transfer') {
       detailItem(overview, 'Entry requirement',
         `${campaign.quantity_per_ticket} ${campaign.entry_item} per entry${campaign.deposit_mode === 'range' && campaign.maximum_deposit ? ` (up to ${campaign.maximum_deposit})` : ''}`);
-      if (String(campaign.entry_item).toLowerCase() !== 'cash') {
+      if (campaign.mediator_enabled && String(campaign.entry_item).toLowerCase() !== 'cash') {
         detailItem(overview, 'Item custody', 'Entry items are sent to Unnyan [4317919], not the campaign host.');
       }
       if (campaign.mediator_prize_status && campaign.mediator_prize_status !== 'not_required') {
@@ -630,7 +630,7 @@ async function showCampaignDetails(draw, trigger) {
       tokenSection.append(codeRow);
       const instructions = element('ul', '');
       instructions.className = 'detail-bullet-list';
-      instructions.append(element('li', String(campaign.entry_item).toLowerCase() === 'cash'
+      instructions.append(element('li', !campaign.mediator_enabled || String(campaign.entry_item).toLowerCase() === 'cash'
         ? `Send ${campaign.quantity_per_ticket} ${campaign.entry_item} to the campaign host.`
         : `Send ${campaign.quantity_per_ticket} ${campaign.entry_item} to Unnyan [4317919], the item mediator.`));
       instructions.append(element('li', 'Paste the code above into the Torn transfer message field.'));
@@ -925,7 +925,7 @@ async function showCampaignDetails(draw, trigger) {
             }
           };
           item.append(tokenLabel, token, copyToken);
-          const mediatorPrize = String(winner.prize_item).toLowerCase() !== 'cash';
+          const mediatorPrize = Number(winner.prize_sender_id) === 4317919;
           item.append(element('p', mediatorPrize
             ? 'Unnyan must send this exact prize from Torn player #4317919 to the winner and include this token. Delivery is marked complete only when the winner’s incoming Torn log matches the token, mediator sender ID, and exact item quantity.'
             : 'Send the exact prize to this winner in Torn and include this token in the transfer message. Delivery is marked complete only when the winner’s incoming Torn log matches this token, your player ID, and the exact prize asset and quantity.'));
