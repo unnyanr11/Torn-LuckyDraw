@@ -438,7 +438,10 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             (SELECT count(*) FROM torn_lucky_draw.refund_tasks r JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id WHERE c.creator_id = $1 AND r.refund_verified_at IS NULL AND (r.refund_queued_at > $2::bigint - 259200000::bigint OR NOT EXISTS (SELECT 1 FROM torn_lucky_draw.api_credentials k WHERE k.player_id = r.sender_player_id)))::integer AS pending_refunds,
             (SELECT count(*) FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id WHERE c.creator_id = $1 AND w.prize_verified_at IS NOT NULL)::integer AS verified_prizes,
             (SELECT count(*) FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id WHERE c.creator_id = $1 AND w.prize_verified_at IS NULL AND c.drawn_at <= $2::bigint - 259200000::bigint AND EXISTS (SELECT 1 FROM torn_lucky_draw.api_credentials k WHERE k.player_id = w.player_id))::integer AS overdue_prizes,
-            (SELECT count(*) FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id WHERE c.creator_id = $1 AND w.prize_verified_at IS NULL AND (c.drawn_at > $2::bigint - 259200000::bigint OR NOT EXISTS (SELECT 1 FROM torn_lucky_draw.api_credentials k WHERE k.player_id = w.player_id)))::integer AS pending_prizes
+            (SELECT count(*) FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id WHERE c.creator_id = $1 AND w.prize_verified_at IS NULL AND (c.drawn_at > $2::bigint - 259200000::bigint OR NOT EXISTS (SELECT 1 FROM torn_lucky_draw.api_credentials k WHERE k.player_id = w.player_id)))::integer AS pending_prizes,
+            (SELECT round(avg(rating)::numeric, 2) FROM torn_lucky_draw.host_feedback WHERE host_id = $1) AS average_rating,
+            (SELECT count(*) FROM torn_lucky_draw.host_feedback WHERE host_id = $1)::integer AS rating_count,
+            (SELECT count(*) FROM torn_lucky_draw.host_disputes WHERE host_id = $1 AND status = 'substantiated')::integer AS confirmed_disputes
         `, [hostId, now]);
         const assessed = Number(stats.verified_refunds) + Number(stats.overdue_refunds) + Number(stats.verified_prizes) + Number(stats.overdue_prizes);
         const verified = Number(stats.verified_refunds) + Number(stats.verified_prizes);
@@ -465,6 +468,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             completedCampaigns: Number(stats.completed_campaigns),
             cancelledCampaigns: Number(stats.cancelled_campaigns),
             activeCampaigns: Number(stats.active_campaigns),
+            averageRating: stats.average_rating == null ? null : Number(stats.average_rating),
+            ratingCount: Number(stats.rating_count),
+            confirmedDisputes: Number(stats.confirmed_disputes),
             reliability: {
               score: assessed >= 3 ? Math.round(verified / assessed * 100) : null,
               verified, assessed, overdue: Number(stats.overdue_refunds) + Number(stats.overdue_prizes),
@@ -544,6 +550,26 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             [campaign.id, viewer.id],
           )).rows[0] ?? null
           : null;
+        const reviewWindowOpen = campaign.drawn_at != null || campaign.cancelled_at != null;
+        const reviewEligibility = viewer && !isHost && reviewWindowOpen
+          ? (await db.query(`
+              SELECT 1
+              WHERE EXISTS (SELECT 1 FROM torn_lucky_draw.entries WHERE campaign_id = $1 AND player_id = $2)
+                 OR EXISTS (SELECT 1 FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 AND state IN ('counted', 'refund', 'awaiting_eligibility'))
+                 OR EXISTS (SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved')
+                 OR EXISTS (SELECT 1 FROM torn_lucky_draw.winners WHERE campaign_id = $1 AND player_id = $2)
+                 OR EXISTS (SELECT 1 FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND sender_player_id = $2)
+            `, [campaign.id, viewer.id])).rows[0] ?? null
+          : null;
+        const canReviewHost = Boolean(reviewEligibility);
+        const hostFeedbackSubmitted = Boolean(viewer && (await db.query(
+          'SELECT 1 FROM torn_lucky_draw.host_feedback WHERE campaign_id = $1 AND reporter_id = $2',
+          [campaign.id, viewer.id],
+        )).rows[0]);
+        const hostDisputeSubmitted = Boolean(viewer && (await db.query(
+          'SELECT 1 FROM torn_lucky_draw.host_disputes WHERE campaign_id = $1 AND reporter_id = $2',
+          [campaign.id, viewer.id],
+        )).rows[0]);
         const revealed = campaign.entry_mode !== 'transfer' || (campaign.reveal_at != null && Number(campaign.reveal_at) <= now);
         const publicCampaign = { ...campaign };
         delete publicCampaign.entry_token;
@@ -600,6 +626,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           : null;
         return send(200, {
           campaign: publicCampaign, isHost, isAdmin, enrolled: Boolean(participation),
+          canReviewHost, hostFeedbackSubmitted, hostDisputeSubmitted,
           entryToken: viewer || isHost ? campaign.entry_token : null,
           isFavorite, activity: activity.rows,
           submissions: submissions.rows, receipts: receipts.rows,
@@ -1108,7 +1135,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
 
       // Prize receipt is never manually declared; only the winner's incoming Torn logs can verify it.
 
-      const match = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(enter|report)$/.exec(pathname);
+      const match = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/(enter|report|feedback|dispute)$/.exec(pathname);
       if (!match) throw new RequestError(404, 'Page not found.');
       const id = match[1];
       if (match[2] === 'report') {
@@ -1129,6 +1156,63 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           [id, viewer.id, details],
         );
         return send(200, { reported: true });
+      }
+      if (match[2] === 'feedback' || match[2] === 'dispute') {
+        const categoryValues = ['prize_not_received', 'refund_not_received', 'entry_issue', 'fairness_concern', 'communication', 'other'];
+        const verifyEligibility = async tx => {
+          const { rows: [campaign] } = await tx.query(
+            'SELECT creator_id, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE', [id],
+          );
+          if (!campaign) throw new RequestError(404, 'Campaign not found.');
+          if (String(campaign.creator_id) === String(viewer.id)) throw new RequestError(403, 'Hosts cannot review or dispute their own campaigns.');
+          if (campaign.drawn_at == null && campaign.cancelled_at == null) {
+            throw new RequestError(409, 'Feedback is available after the campaign is finalized or cancelled.');
+          }
+          const { rows: [participant] } = await tx.query(`
+            SELECT 1
+            WHERE EXISTS (SELECT 1 FROM torn_lucky_draw.entries WHERE campaign_id = $1 AND player_id = $2)
+               OR EXISTS (SELECT 1 FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 AND state IN ('counted', 'refund', 'awaiting_eligibility'))
+               OR EXISTS (SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved')
+               OR EXISTS (SELECT 1 FROM torn_lucky_draw.winners WHERE campaign_id = $1 AND player_id = $2)
+               OR EXISTS (SELECT 1 FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND sender_player_id = $2)
+          `, [id, viewer.id]);
+          if (!participant) throw new RequestError(403, 'Only verified campaign participants can submit host feedback or a dispute.');
+          return campaign;
+        };
+        if (match[2] === 'feedback') {
+          const rating = Number(body.rating);
+          const note = typeof body.note === 'string' ? body.note.trim() : '';
+          if (!Number.isInteger(rating) || rating < 1 || rating > 5 || note.length > 1000) {
+            throw new RequestError(400, 'Choose a rating from 1 to 5. Optional private feedback must be 1,000 characters or fewer.');
+          }
+          let created = false;
+          await db.transaction(async tx => {
+            const campaign = await verifyEligibility(tx);
+            const result = await tx.query(`
+              INSERT INTO torn_lucky_draw.host_feedback (campaign_id, reporter_id, host_id, rating, private_note)
+              VALUES ($1, $2, $3, $4, $5)
+              ON CONFLICT (campaign_id, reporter_id) DO NOTHING
+            `, [id, viewer.id, campaign.creator_id, rating, note]);
+            created = result.rowCount > 0;
+          });
+          return send(200, { submitted: true, created });
+        }
+        const category = typeof body.category === 'string' ? body.category : '';
+        const details = typeof body.details === 'string' ? body.details.trim() : '';
+        if (!categoryValues.includes(category) || details.length < 10 || details.length > 2000) {
+          throw new RequestError(400, 'Choose a dispute category and describe the issue in 10–2,000 characters.');
+        }
+        let created = false;
+        await db.transaction(async tx => {
+          const campaign = await verifyEligibility(tx);
+          const result = await tx.query(`
+            INSERT INTO torn_lucky_draw.host_disputes (id, campaign_id, reporter_id, host_id, category, details)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (campaign_id, reporter_id) DO NOTHING
+          `, [randomUUID(), id, viewer.id, campaign.creator_id, category, details]);
+          created = result.rowCount > 0;
+        });
+        return send(200, { submitted: true, created });
       }
       await db.transaction(async tx => {
         const { rows: [draw] } = await tx.query(
