@@ -17,11 +17,37 @@
         <span id="player"></span><button id="open-notifications" class="secondary" type="button" hidden>Notifications <span id="notification-count"></span></button><button id="logout" class="secondary" type="button">Sign out</button>
       </div>
     </header>
-    <div class="hero">
-      <h1>Lucky draws</h1>
-      <p>Create free draws or verified Torn transfer campaigns. One entry per player.</p>
-      <button id="open-create" class="primary" type="button" hidden>Create a draw <span aria-hidden="true">＋</span></button>
-    </div>
+    <section class="landing" id="landing">
+      <div class="hero">
+        <span class="landing-kicker"><span aria-hidden="true">✦</span> A clearer way to run Torn giveaways</span>
+        <h1>Play fair.<br><span>Draw with confidence.</span></h1>
+        <p class="landing-lead">Torn Lucky Draw helps Torn players discover giveaways and helps hosts run transparent, trackable draws — with automatic transfer checks and a visible record of what happens.</p>
+        <div class="landing-actions" id="landing-actions">
+          <button id="landing-signup" class="primary" type="button">Create free account <span aria-hidden="true">↗</span></button>
+          <button id="landing-signin" class="secondary" type="button">Sign in</button>
+        </div>
+        <button id="open-create" class="primary" type="button" hidden>Create a draw <span aria-hidden="true">＋</span></button>
+        <div class="landing-proofline"><span>✓ Torn identity checks</span><span>✓ Verifiable draw records</span><span>✓ Participant visibility</span></div>
+      </div>
+      <div class="landing-benefits">
+        <article class="landing-benefit">
+          <span class="benefit-icon" aria-hidden="true">⌁</span>
+          <h2>Automatic entry checks</h2>
+          <p>Transfer campaigns check the host’s received Torn logs for the campaign token, sender and entry requirements. No manual entry approval for a valid matching transfer.</p>
+        </article>
+        <article class="landing-benefit">
+          <span class="benefit-icon" aria-hidden="true">◇</span>
+          <h2>Clear and auditable</h2>
+          <p>Campaign status, activity, entry progress, winner details and refund records stay available so participants can follow the campaign.</p>
+        </article>
+        <article class="landing-benefit">
+          <span class="benefit-icon" aria-hidden="true">◎</span>
+          <h2>Built for both sides</h2>
+          <p>Discover campaigns, track your participation and follow results — or create your own draw with configurable entry rules and prize tiers.</p>
+        </article>
+      </div>
+      <p class="landing-reliability"><strong>What reliability means here</strong> — Torn Lucky Draw verifies identity and transfer evidence, records campaign actions and makes draw results easier to review. It does not hold transfers, guarantee a host’s prize delivery or replace your own judgement. Always review the host history and campaign terms before entering.</p>
+    </section>
     <p id="status" role="status"></p>
     <dialog id="signin-dialog" class="surface signin-dialog" aria-labelledby="signin-heading">
       <div class="dialog-head">
