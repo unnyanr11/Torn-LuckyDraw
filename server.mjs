@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { tornGet } from './torn.mjs';
 import { decryptTornKey, encryptTornKey } from './lucky-draw-credentials.mjs';
-import { checkCampaignEligibility, syncCampaignPage } from './lucky-draw-sync.mjs';
+import { checkCampaignEligibility, syncCampaignPage, syncMediatorPrizeDeposit } from './lucky-draw-sync.mjs';
 import { refundReceivedLogs, prizeReceivedLogs, receivedLogTypeIds, nextReceivedLogParameters } from './lucky-draw-logs.mjs';
 import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 
@@ -121,7 +121,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   async function processTransferCampaigns(now = Date.now()) {
     if (!credentialSecret) return;
     const { rows } = await db.query(`
-      SELECT c.id, c.creator_id
+      SELECT c.id, s.owner_player_id
         FROM torn_lucky_draw.campaigns c
         JOIN torn_lucky_draw.sync_state s ON s.campaign_id = c.id
        WHERE c.entry_mode = 'transfer' AND c.drawn_at IS NULL AND c.cancelled_at IS NULL
@@ -132,7 +132,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     for (const campaign of rows) {
       try {
         await syncCampaignPage({
-          database: db, campaignId: campaign.id, ownerId: campaign.creator_id,
+          database: db, campaignId: campaign.id, ownerId: campaign.owner_player_id,
           credentialSecret, torn, now,
         });
         await finalizeTransferCampaign(db, campaign.id, now);
@@ -147,11 +147,44 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     }
   }
 
+  async function processMediatorPrizeDeposits(now = Date.now()) {
+    if (!credentialSecret) return { checked: 0, ready: 0, reviewRequired: 0, waiting: 0 };
+    const { rows } = await db.query(`
+      SELECT c.id
+        FROM torn_lucky_draw.campaigns c
+        JOIN torn_lucky_draw.mediator_sync_state s ON s.campaign_id = c.id
+       WHERE c.mediator_prize_status = 'awaiting_deposit'
+         AND (s.last_sync_at IS NULL OR s.last_sync_at <= $1)
+       ORDER BY c.created_at, c.id LIMIT 10
+    `, [now - 60000]);
+    let ready = 0, reviewRequired = 0, waiting = 0;
+    for (const campaign of rows) {
+      try {
+        const result = await syncMediatorPrizeDeposit({
+          database: db, campaignId: campaign.id, mediatorId: 4317919,
+          credentialSecret, torn, now,
+        });
+        if (result.status === 'ready') ready++;
+        else if (result.status === 'review_required') reviewRequired++;
+        else waiting++;
+      } catch (error) {
+        waiting++;
+        const message = String(error?.message ?? 'Unknown mediator deposit sync error').slice(0, 500);
+        await db.query(
+          'UPDATE torn_lucky_draw.mediator_sync_state SET last_error = $2 WHERE campaign_id = $1',
+          [campaign.id, message],
+        ).catch(() => {});
+        console.error('Mediator prize deposit sync failed', { campaignId: campaign.id, message });
+      }
+    }
+    return { checked: rows.length, ready, reviewRequired, waiting };
+  }
+
   async function processRefundVerifications(now = Date.now()) {
     if (!credentialSecret) return { checked: 0, verified: 0, waiting: 0 };
     const { rows: tasks } = await db.query(`
       SELECT r.campaign_id, r.log_id, r.sender_player_id, r.kind, r.assets,
-             r.refund_token, r.refund_queued_at, c.creator_id, a.encrypted_key
+             r.refund_token, r.refund_queued_at, c.creator_id, coalesce(r.refund_from_player_id, c.creator_id) AS refund_from_player_id, a.encrypted_key
         FROM torn_lucky_draw.refund_tasks r
         JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
         LEFT JOIN torn_lucky_draw.api_credentials a ON a.player_id = r.sender_player_id
@@ -176,7 +209,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         for (let page = 0; page < 10; page++) {
           const payload = await torn('/user/log?' + new URLSearchParams(parameters).toString(), key);
           const events = refundReceivedLogs(payload, task.refund_token);
-          match = events.find(event => Number(event.sender) === Number(task.creator_id) &&
+          match = events.find(event => Number(event.sender) === Number(task.refund_from_player_id) &&
             event.kind === task.kind && event.timestamp * 1000 >= Number(task.refund_queued_at ?? 0) - 300000 &&
             sameAssets(event.assets, task.assets)) ?? null;
           if (match) break;
@@ -221,11 +254,11 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     const { rows: tasks } = await db.query(`
       SELECT r.campaign_id, r.log_id, r.sender_player_id, r.refund_queued_at,
              r.refund_reminder_sent_at, r.refund_escalated_at,
-             c.creator_id, host.player_name AS host_name,
-             recipient.player_id AS registered_recipient
+             c.creator_id, coalesce(r.refund_from_player_id, c.creator_id) AS refund_from_player_id,
+             refund_from.player_name AS refund_from_name, recipient.player_id AS registered_recipient
         FROM torn_lucky_draw.refund_tasks r
         JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
-        LEFT JOIN torn_lucky_draw.accounts host ON host.player_id = c.creator_id
+        LEFT JOIN torn_lucky_draw.accounts refund_from ON refund_from.player_id = coalesce(r.refund_from_player_id, c.creator_id)
         LEFT JOIN torn_lucky_draw.accounts recipient ON recipient.player_id = r.sender_player_id
        WHERE r.refund_verified_at IS NULL
          AND r.refund_queued_at <= $1
@@ -245,17 +278,17 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                AND refund_verified_at IS NULL AND refund_reminder_sent_at IS NULL
              RETURNING campaign_id
           `, [task.campaign_id, task.log_id, now]);
-          if (updated && task.creator_id) {
+          if (updated && task.refund_from_player_id) {
             await tx.query(
               'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
-              [randomUUID(), task.creator_id, task.campaign_id, 'refund_reminder_' + task.log_id,
+              [randomUUID(), task.refund_from_player_id, task.campaign_id, 'refund_reminder_' + task.log_id,
                 'Refund still pending',
                 'A refund has been waiting for more than 24 hours. Send the exact assets in Torn with its RF- token. Completion is recorded only after the recipient’s incoming Torn log verifies it.',
                 now],
             );
             await tx.query(
               'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
-              [task.campaign_id, task.creator_id, 'refund_reminder_sent', 'host',
+              [task.campaign_id, task.refund_from_player_id, 'refund_reminder_sent', 'host',
                 JSON.stringify({ playerId: task.sender_player_id, logId: task.log_id, ageHours: Math.floor((now - Number(task.refund_queued_at)) / 3600000) }), now],
             );
             reminded++;
@@ -280,7 +313,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             );
             await tx.query(
               'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
-              [task.campaign_id, task.creator_id, 'refund_followup_sent', 'host',
+              [task.campaign_id, task.refund_from_player_id, 'refund_followup_sent', 'host',
                 JSON.stringify({ playerId: task.sender_player_id, logId: task.log_id, ageHours: Math.floor((now - Number(task.refund_queued_at)) / 3600000) }), now],
             );
             escalated++;
@@ -295,12 +328,14 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     if (!credentialSecret) return { checked: 0, verified: 0, waiting: 0 };
     const { rows: tasks } = await db.query(`
       SELECT w.campaign_id, w.prize_rank, w.player_id, w.prize_item, w.quantity,
-             w.prize_token, c.creator_id, c.drawn_at, winner_key.encrypted_key AS winner_key,
-             host_key.encrypted_key AS host_key
+             w.prize_token, c.creator_id, c.drawn_at,
+             CASE WHEN lower(w.prize_item) = 'cash' THEN c.creator_id ELSE c.mediator_player_id END AS prize_sender_id,
+             winner_key.encrypted_key AS winner_key, sender_key.encrypted_key AS sender_key
         FROM torn_lucky_draw.winners w
         JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id
         LEFT JOIN torn_lucky_draw.api_credentials winner_key ON winner_key.player_id = w.player_id
-        LEFT JOIN torn_lucky_draw.api_credentials host_key ON host_key.player_id = c.creator_id
+        LEFT JOIN torn_lucky_draw.api_credentials sender_key
+          ON sender_key.player_id = CASE WHEN lower(w.prize_item) = 'cash' THEN c.creator_id ELSE c.mediator_player_id END
        WHERE w.prize_verified_at IS NULL AND c.reveal_at IS NOT NULL AND c.reveal_at <= $1
        ORDER BY w.campaign_id, w.prize_rank LIMIT 20
     `, [now]);
@@ -312,15 +347,15 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
     };
     for (const task of tasks) {
-      if (!task.winner_key || !task.host_key) { waiting++; continue; }
+      if (!task.winner_key || !task.sender_key) { waiting++; continue; }
       checked++;
       try {
         const winnerKey = decryptTornKey(task.winner_key, credentialSecret);
-        const hostKey = decryptTornKey(task.host_key, credentialSecret);
+        const senderKey = decryptTornKey(task.sender_key, credentialSecret);
         let expectedKind = 'cash';
         let expectedAssets = [{ quantity: Number(task.quantity) }];
         if (String(task.prize_item).trim().toLowerCase() !== 'cash') {
-          const catalogue = await torn('/torn/items', hostKey);
+          const catalogue = await torn('/torn/items', senderKey);
           const items = Array.isArray(catalogue.items) ? catalogue.items : Object.values(catalogue.items ?? {});
           const item = items.find(value => String(value?.name ?? '').trim().toLowerCase() === String(task.prize_item).trim().toLowerCase());
           if (!Number.isSafeInteger(Number(item?.id)) || Number(item.id) <= 0) throw new Error('Prize item is missing from Torn item catalogue.');
@@ -336,7 +371,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         for (let page = 0; page < 10; page++) {
           const payload = await torn('/user/log?' + new URLSearchParams(parameters).toString(), winnerKey);
           const events = prizeReceivedLogs(payload, task.prize_token);
-          match = events.find(event => Number(event.sender) === Number(task.creator_id) &&
+          match = events.find(event => Number(event.sender) === Number(task.prize_sender_id) &&
             event.kind === expectedKind && event.timestamp * 1000 >= Number(task.drawn_at ?? 0) - 300000 &&
             sameAssets(event.assets, expectedAssets)) ?? null;
           if (match) break;
@@ -360,7 +395,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           );
           await tx.query(
             'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
-            [task.campaign_id, task.creator_id, 'prize_verified', 'host',
+            [task.campaign_id, task.prize_sender_id, 'prize_verified', 'host',
               JSON.stringify({ playerId: task.player_id, prizeRank: task.prize_rank, receivedLogId: match.id }), now],
           );
         });
