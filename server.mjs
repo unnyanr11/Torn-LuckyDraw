@@ -261,7 +261,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           : { rows: [] };
         const refunds = isHost
           ? await db.query(
-            'SELECT log_id, sender_player_id, kind, assets, reason, refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id',
+            'SELECT log_id, sender_player_id, kind, assets, reason, refunded_at, refund_reference, refund_token FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id',
             [campaign.id],
           )
           : { rows: [] };
