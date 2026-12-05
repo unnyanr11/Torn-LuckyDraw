@@ -195,6 +195,7 @@ async function loadAdminMediator() {
     }
     if (!data.campaigns.length) root.append(element('p', 'No item-based campaigns are currently using the mediator.'));
     for (const campaign of data.campaigns) {
+      const card = element('article', '');
       card.className = 'admin-dispute-card admin-mediator-card';
       card.append(element('h3', campaign.title),
         element('p', 'Host: ' + (campaign.host_name || 'Torn player') + ' [ ' + campaign.creator_id + ' ]'),
