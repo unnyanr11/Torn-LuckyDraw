@@ -176,6 +176,10 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(paid.status, 200);
   const received = await post('/api/draws/' + transferCampaign.id + '/winners/1/received', {}, player);
   assert.equal(received.status, 200);
+  const playerInbox = await fetch(base + '/api/notifications', { headers: { cookie: player } }).then(response => response.json());
+  assert.ok(playerInbox.notifications.some(notification => notification.event_type === 'winner_prize_sent'));
+  const hostInbox = await fetch(base + '/api/notifications', { headers: { cookie: host } }).then(response => response.json());
+  assert.ok(hostInbox.notifications.some(notification => notification.event_type === 'winner_prize_received'));
   const revealedResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
   const revealedDetails = await revealedResponse.json();
   assert.equal(revealedDetails.winners.length, 1);
