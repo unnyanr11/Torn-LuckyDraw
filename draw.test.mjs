@@ -138,6 +138,27 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(participantDetails.enrolled, true);
   assert.equal(participantDetails.participation.state, 'successful');
   assert.equal(participantDetails.participation.transfer.assets[0].quantity, 10);
+  const repeatedParticipantDetails = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } }).then(response => response.json());
+  assert.equal(repeatedParticipantDetails.participation.state, 'successful');
+  const { rows: [repeatEntryCount] } = await postgres.query(
+    "SELECT count(*)::integer AS count FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = 2 AND status = 'approved'",
+    [transferCampaign.id],
+  );
+  assert.equal(repeatEntryCount.count, 1);
+  assert.equal((await post('/api/draws/' + transferCampaign.id + '/pause', {}, player)).status, 403);
+  assert.equal((await post('/api/draws/' + transferCampaign.id + '/pause', {}, host)).status, 200);
+  assert.equal((await post('/api/draws/' + transferCampaign.id + '/pause', {}, host)).status, 409);
+  const { rows: [pausedCampaign] } = await postgres.query(
+    'SELECT paused_at FROM torn_lucky_draw.campaigns WHERE id = $1', [transferCampaign.id],
+  );
+  assert.ok(pausedCampaign.paused_at);
+  assert.equal((await post('/api/draws/' + transferCampaign.id + '/resume', {}, host)).status, 200);
+  assert.equal((await post('/api/draws/' + transferCampaign.id + '/resume', {}, host)).status, 409);
+  const { rows: [resumedPause] } = await postgres.query(
+    'SELECT resumed_at FROM torn_lucky_draw.campaign_pauses WHERE campaign_id = $1 ORDER BY id DESC LIMIT 1',
+    [transferCampaign.id],
+  );
+  assert.ok(resumedPause.resumed_at);
   assert.equal((await post('/api/draws/' + transferCampaign.id + '/sync', {}, host)).status, 404);
   const { rows: [receiptCount] } = await postgres.query(
     'SELECT count(*)::integer AS count FROM torn_lucky_draw.receipts WHERE campaign_id = $1',
@@ -158,6 +179,10 @@ test('free entries are durable across sessions and the scheduled result is publi
     'UPDATE torn_lucky_draw.sync_state SET checked_through = $2, has_more = false WHERE campaign_id = $1',
     [transferCampaign.id, Math.floor(Date.now() / 1000) + 1],
   );
+  await post('/api/draws/' + transferCampaign.id + '/pause', {}, host);
+  const pausedFinalize = await finalizeTransferCampaign(database, transferCampaign.id, Date.now());
+  assert.equal(pausedFinalize.state, 'paused');
+  await post('/api/draws/' + transferCampaign.id + '/resume', {}, host);
   const finalized = await finalizeTransferCampaign(database, transferCampaign.id, Date.now());
   assert.equal(finalized.state, 'drawn');
   const { rows: [storedWinner] } = await postgres.query(
@@ -174,8 +199,11 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.query('UPDATE torn_lucky_draw.campaigns SET reveal_at = $2 WHERE id = $1', [transferCampaign.id, Date.now() - 1]);
   const paid = await post('/api/draws/' + transferCampaign.id + '/winners/1/paid', { reference: 'TORN-PRIZE-001' }, host);
   assert.equal(paid.status, 200);
+  assert.equal((await post('/api/draws/' + transferCampaign.id + '/winners/1/paid', { reference: 'TORN-PRIZE-002' }, host)).status, 404);
+  assert.equal((await post('/api/draws/' + transferCampaign.id + '/winners/1/received', {}, host)).status, 404);
   const received = await post('/api/draws/' + transferCampaign.id + '/winners/1/received', {}, player);
   assert.equal(received.status, 200);
+  assert.equal((await post('/api/draws/' + transferCampaign.id + '/winners/1/received', {}, player)).status, 404);
   const playerInbox = await fetch(base + '/api/notifications', { headers: { cookie: player } }).then(response => response.json());
   assert.ok(playerInbox.notifications.some(notification => notification.event_type === 'winner_prize_sent'));
   const hostInbox = await fetch(base + '/api/notifications', { headers: { cookie: host } }).then(response => response.json());
