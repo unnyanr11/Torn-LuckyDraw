@@ -104,16 +104,18 @@ BEGIN
        WHERE lower(req.value->>'item') = lower(NEW.prize_item) LIMIT 1;
     END IF;
     IF winner_item_id IS NULL THEN RETURN NEW; END IF;
-    IF NEW.prize_verified_at IS NULL AND campaign.cancelled_at IS NULL THEN
-      INSERT INTO torn_lucky_draw.inventory_movements
-        (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
-         campaign_id, campaign_title, counterparty_player_id, status, details)
-      VALUES
-        ('reserve:' || NEW.campaign_id::text || ':' || NEW.prize_rank || ':' || winner_item_id,
-         coalesce(campaign.drawn_at, campaign.created_at), 'reserved_for_winner',
-         winner_item_id, NEW.prize_item, NEW.quantity, campaign.id, campaign.title,
-         NEW.player_id, 'reserved', 'Winner prize reserved; awaiting verified delivery')
-      ON CONFLICT (movement_key) DO NOTHING;
+    IF NEW.prize_verified_at IS NULL THEN
+      IF campaign.cancelled_at IS NULL THEN
+        INSERT INTO torn_lucky_draw.inventory_movements
+          (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
+           campaign_id, campaign_title, counterparty_player_id, status, details)
+        VALUES
+          ('reserve:' || NEW.campaign_id::text || ':' || NEW.prize_rank || ':' || winner_item_id,
+           coalesce(campaign.drawn_at, campaign.created_at), 'reserved_for_winner',
+           winner_item_id, NEW.prize_item, NEW.quantity, campaign.id, campaign.title,
+           NEW.player_id, 'reserved', 'Winner prize reserved; awaiting verified delivery')
+        ON CONFLICT (movement_key) DO NOTHING;
+      END IF;
     ELSE
       INSERT INTO torn_lucky_draw.inventory_movements
         (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
