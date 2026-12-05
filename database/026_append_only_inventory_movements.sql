@@ -53,73 +53,49 @@ SET search_path = pg_catalog, torn_lucky_draw
 AS $$
 DECLARE
   campaign torn_lucky_draw.campaigns%ROWTYPE;
-  asset jsonb;
-  item_id_value bigint;
-  item_name_value text;
-  quantity_value bigint;
-  occurred_value bigint;
-  movement_value text;
-  status_value text;
-  detail_value text;
-  counterparty_value bigint;
-  transaction_value text;
-  source_value text;
   winner_item_id bigint;
 BEGIN
+  SELECT * INTO campaign FROM torn_lucky_draw.campaigns WHERE id = NEW.campaign_id;
+  IF NOT FOUND OR campaign.mediator_enabled IS DISTINCT FROM true THEN
+    RETURN NEW;
+  END IF;
+
   IF TG_TABLE_NAME = 'receipts' THEN
-    SELECT * INTO campaign FROM torn_lucky_draw.campaigns WHERE id = NEW.campaign_id;
-    IF NOT FOUND OR campaign.mediator_enabled IS DISTINCT FROM true
-       OR lower(coalesce(campaign.entry_item, '')) = 'cash'
-       OR NEW.kind <> 'item' OR NEW.state <> 'counted' THEN
-      RETURN NEW;
-    END IF;
-    FOR asset IN SELECT value FROM jsonb_array_elements(NEW.assets)
-    LOOP
-      item_id_value := (asset->>'item_id')::bigint;
-      quantity_value := (asset->>'quantity')::bigint;
-      IF item_id_value > 0 AND quantity_value > 0 THEN
-        INSERT INTO torn_lucky_draw.inventory_movements
-          (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
-           campaign_id, campaign_title, counterparty_player_id, transaction_id,
-           status, details)
-        VALUES
-          ('entry:' || NEW.campaign_id::text || ':' || NEW.log_id || ':' || item_id_value,
-           NEW.received_at, 'received_entry', item_id_value,
-           coalesce(nullif(campaign.entry_item, ''), 'Item #' || item_id_value),
-           quantity_value, campaign.id, campaign.title, NEW.sender_player_id,
-           NEW.log_id, 'verified_received', 'Verified item entry transfer')
-        ON CONFLICT (movement_key) DO NOTHING;
-      END IF;
-    END LOOP;
+    IF lower(coalesce(campaign.entry_item, '')) = 'cash'
+       OR NEW.kind <> 'item' OR NEW.state <> 'counted' THEN RETURN NEW; END IF;
+    INSERT INTO torn_lucky_draw.inventory_movements
+      (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
+       campaign_id, campaign_title, counterparty_player_id, transaction_id, status, details)
+    SELECT 'entry:' || NEW.campaign_id::text || ':' || NEW.log_id || ':' || (asset.value->>'item_id'),
+           NEW.received_at, 'received_entry', (asset.value->>'item_id')::bigint,
+           coalesce(nullif(campaign.entry_item, ''), 'Item #' || (asset.value->>'item_id')),
+           (asset.value->>'quantity')::bigint, campaign.id, campaign.title,
+           NEW.sender_player_id, NEW.log_id, 'verified_received', 'Verified item entry transfer'
+      FROM jsonb_array_elements(NEW.assets) asset(value)
+     WHERE (asset.value->>'item_id')::bigint > 0 AND (asset.value->>'quantity')::bigint > 0
+    ON CONFLICT (movement_key) DO NOTHING;
     RETURN NEW;
+
   ELSIF TG_TABLE_NAME = 'mediator_deposits' THEN
-    SELECT * INTO campaign FROM torn_lucky_draw.campaigns WHERE id = NEW.campaign_id;
-    IF NOT FOUND OR campaign.mediator_enabled IS DISTINCT FROM true THEN RETURN NEW; END IF;
-    FOR asset IN SELECT value FROM jsonb_array_elements(NEW.assets)
-    LOOP
-      item_id_value := (asset->>'item_id')::bigint;
-      quantity_value := (asset->>'quantity')::bigint;
-      SELECT req.value->>'item' INTO item_name_value
-        FROM jsonb_array_elements(campaign.mediator_prize_requirements) req(value)
-       WHERE (req.value->>'item_id')::bigint = item_id_value LIMIT 1;
-      IF item_id_value > 0 AND quantity_value > 0 THEN
-        INSERT INTO torn_lucky_draw.inventory_movements
-          (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
-           campaign_id, campaign_title, counterparty_player_id, transaction_id,
-           status, details)
-        VALUES
-          ('deposit:' || NEW.campaign_id::text || ':' || NEW.log_id || ':' || item_id_value,
-           NEW.received_at, 'received_prize_deposit', item_id_value,
-           coalesce(item_name_value, 'Item #' || item_id_value), quantity_value,
-           campaign.id, campaign.title, NEW.sender_player_id, NEW.log_id,
-           'verified_received', 'Verified fixed-prize deposit')
-        ON CONFLICT (movement_key) DO NOTHING;
-    END LOOP;
+    INSERT INTO torn_lucky_draw.inventory_movements
+      (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
+       campaign_id, campaign_title, counterparty_player_id, transaction_id, status, details)
+    SELECT 'deposit:' || NEW.campaign_id::text || ':' || NEW.log_id || ':' || (asset.value->>'item_id'),
+           NEW.received_at, 'received_prize_deposit', (asset.value->>'item_id')::bigint,
+           coalesce(requirement.value->>'item', 'Item #' || (asset.value->>'item_id')),
+           (asset.value->>'quantity')::bigint, campaign.id, campaign.title,
+           NEW.sender_player_id, NEW.log_id, 'verified_received', 'Verified fixed-prize deposit'
+      FROM jsonb_array_elements(NEW.assets) asset(value)
+      LEFT JOIN LATERAL (
+        SELECT value FROM jsonb_array_elements(campaign.mediator_prize_requirements) req(value)
+         WHERE (value->>'item_id')::bigint = (asset.value->>'item_id')::bigint LIMIT 1
+      ) requirement ON true
+     WHERE (asset.value->>'item_id')::bigint > 0 AND (asset.value->>'quantity')::bigint > 0
+    ON CONFLICT (movement_key) DO NOTHING;
     RETURN NEW;
+
   ELSIF TG_TABLE_NAME = 'winners' THEN
-    SELECT * INTO campaign FROM torn_lucky_draw.campaigns WHERE id = NEW.campaign_id;
-    IF NOT FOUND OR campaign.mediator_enabled IS DISTINCT FROM true
-       OR lower(NEW.prize_item) = 'cash' THEN RETURN NEW; END IF;
+    IF lower(NEW.prize_item) = 'cash' THEN RETURN NEW; END IF;
     winner_item_id := CASE WHEN lower(NEW.prize_item) = lower(campaign.entry_item)
       THEN campaign.entry_item_id ELSE NULL END;
     IF winner_item_id IS NULL THEN
@@ -138,59 +114,42 @@ BEGIN
          winner_item_id, NEW.prize_item, NEW.quantity, campaign.id, campaign.title,
          NEW.player_id, 'reserved', 'Winner prize reserved; awaiting verified delivery')
       ON CONFLICT (movement_key) DO NOTHING;
-    ELSIF NEW.prize_verified_at IS NOT NULL THEN
+    ELSE
       INSERT INTO torn_lucky_draw.inventory_movements
         (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
-         campaign_id, campaign_title, counterparty_player_id, transaction_id,
-         status, details)
+         campaign_id, campaign_title, counterparty_player_id, transaction_id, status, details)
       VALUES
         ('delivery:' || NEW.campaign_id::text || ':' || NEW.prize_rank || ':' || winner_item_id,
          NEW.prize_verified_at, 'prize_delivered', winner_item_id, NEW.prize_item,
          NEW.quantity, campaign.id, campaign.title, NEW.player_id,
-         NEW.prize_received_log_id, 'verified_delivered',
-         'Winner delivery verified by incoming Torn log')
+         NEW.prize_received_log_id, 'verified_delivered', 'Winner delivery verified by incoming Torn log')
       ON CONFLICT (movement_key) DO NOTHING;
     END IF;
     RETURN NEW;
+
   ELSIF TG_TABLE_NAME = 'refund_tasks' THEN
-    IF NEW.kind <> 'item' THEN RETURN NEW; END IF;
-    SELECT * INTO campaign FROM torn_lucky_draw.campaigns WHERE id = NEW.campaign_id;
-    IF NOT FOUND OR campaign.mediator_enabled IS DISTINCT FROM true
-       OR coalesce(NEW.refund_from_player_id, campaign.creator_id) <> 4317919 THEN
+    IF NEW.kind <> 'item' OR coalesce(NEW.refund_from_player_id, campaign.creator_id) <> 4317919 THEN
       RETURN NEW;
     END IF;
-    FOR asset IN SELECT value FROM jsonb_array_elements(NEW.assets)
-    LOOP
-      item_id_value := (asset->>'item_id')::bigint;
-      quantity_value := (asset->>'quantity')::bigint;
-      item_name_value := CASE WHEN item_id_value = campaign.entry_item_id
-        THEN campaign.entry_item ELSE 'Item #' || item_id_value END;
-      IF NEW.refund_verified_at IS NULL THEN
-        movement_value := 'refund_awaiting_verification';
-        occurred_value := NEW.refund_queued_at;
-        status_value := 'awaiting_verification';
-        detail_value := 'Refund queued; awaiting recipient-side Torn log';
-        transaction_value := NULL;
-      ELSE
-        movement_value := 'refund_verified';
-        occurred_value := NEW.refund_verified_at;
-        status_value := 'verified';
-        detail_value := 'Refund verified by recipient incoming Torn log';
-        transaction_value := NEW.refund_received_log_id;
-      END IF;
-      IF item_id_value > 0 AND quantity_value > 0 THEN
-        INSERT INTO torn_lucky_draw.inventory_movements
-          (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
-           campaign_id, campaign_title, counterparty_player_id, transaction_id,
-           source_transaction_id, status, details)
-        VALUES
-          (movement_value || ':' || NEW.campaign_id::text || ':' || NEW.log_id || ':' || item_id_value,
-           occurred_value, movement_value, item_id_value, item_name_value, quantity_value,
-           campaign.id, campaign.title, NEW.sender_player_id, transaction_value,
-           NEW.log_id, status_value, detail_value)
-        ON CONFLICT (movement_key) DO NOTHING;
-      END IF;
-    END LOOP;
+    INSERT INTO torn_lucky_draw.inventory_movements
+      (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
+       campaign_id, campaign_title, counterparty_player_id, transaction_id,
+       source_transaction_id, status, details)
+    SELECT (CASE WHEN NEW.refund_verified_at IS NULL THEN 'refund_awaiting_verification' ELSE 'refund_verified' END)
+             || ':' || NEW.campaign_id::text || ':' || NEW.log_id || ':' || (asset.value->>'item_id'),
+           coalesce(NEW.refund_verified_at, NEW.refund_queued_at),
+           CASE WHEN NEW.refund_verified_at IS NULL THEN 'refund_awaiting_verification' ELSE 'refund_verified' END,
+           (asset.value->>'item_id')::bigint,
+           coalesce(CASE WHEN (asset.value->>'item_id')::bigint = campaign.entry_item_id THEN campaign.entry_item END,
+                    'Item #' || (asset.value->>'item_id')),
+           (asset.value->>'quantity')::bigint, campaign.id, campaign.title, NEW.sender_player_id,
+           NEW.refund_received_log_id, NEW.log_id,
+           CASE WHEN NEW.refund_verified_at IS NULL THEN 'awaiting_verification' ELSE 'verified' END,
+           CASE WHEN NEW.refund_verified_at IS NULL THEN 'Refund queued; awaiting recipient-side Torn log'
+                ELSE 'Refund verified by recipient incoming Torn log' END
+      FROM jsonb_array_elements(NEW.assets) asset(value)
+     WHERE (asset.value->>'item_id')::bigint > 0 AND (asset.value->>'quantity')::bigint > 0
+    ON CONFLICT (movement_key) DO NOTHING;
     RETURN NEW;
   END IF;
   RETURN NEW;
