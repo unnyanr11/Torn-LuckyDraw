@@ -398,6 +398,8 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
         campaign_paused: 'Campaign paused by host',
         campaign_resumed: 'Campaign resumed by host',
         draw_finalized: 'Winner selection completed',
+        winner_prize_sent: 'Prize payment recorded',
+        winner_prize_received: 'Winner confirmed prize receipt',
       };
       for (const event of data.activity) {
         const item = element('li', '');
@@ -407,7 +409,9 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
           : event.event_type === 'player_enrolled' ? (payload.playerName || 'Player enrolled')
             : event.event_type === 'draw_finalized'
               ? `${payload.eligiblePlayers} eligible players · ${payload.prizeTiers} prize tiers · SHA-256 seed commitment: ${payload.seedCommitment || 'Recorded'}`
-              : '';
+              : event.event_type === 'winner_prize_sent' || event.event_type === 'winner_prize_received'
+                ? `${payload.playerName || 'Winner'} · ${payload.quantity || ''} ${payload.item || ''}`
+                : '';
         item.append(element('strong', labels[event.event_type] || event.event_type.replaceAll('_', ' ')));
         if (detail) item.append(element('p', detail));
         item.append(element('time', displayDate(event.created_at)));
@@ -490,9 +494,12 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
     if (data.submissions?.length) {
       const submissions = detailSection(root, data.isHost ? 'Verified entries' : 'Your entries');
       for (const submission of data.submissions) {
-        detailItem(submissions,
+        const row = detailItem(submissions,
           `${submission.player_name} [${submission.player_id}] · ${submission.quantity} ${campaign.entry_item ?? ''}`,
-          `Status: ${submission.status} · ${new Date(Number(submission.created_at)).toLocaleString()}`);
+          `Recorded ${new Date(Number(submission.created_at)).toLocaleString()}`);
+        const badge = element('span', submission.status === 'approved' ? 'VERIFIED' : String(submission.status).toUpperCase());
+        badge.className = 'submission-status submission-status-' + String(submission.status).toLowerCase();
+        row.append(badge);
       }
     }
 
