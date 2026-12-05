@@ -277,3 +277,133 @@ export async function syncCampaignPage({ database: db, campaignId, ownerId, cred
   if (next === null) processed = await processPendingReceipts(db, prepared.campaign, credentialSecret, torn, now);
   return { matched: events.length, hasMore: next !== null, ...processed };
 }
+
+
+/**
+ * Sync the mediator's incoming item logs for a host's fixed item-prize deposit.
+ * The campaign is marked ready only after the full current log window is covered
+ * and the exact required item quantities have been received from the host.
+ */
+export async function syncMediatorPrizeDeposit({ database: db, campaignId, mediatorId = 4317919, credentialSecret, torn = tornGet, now = Date.now() }) {
+  if (!credentialSecret) throw Object.assign(new Error('The site encryption secret is not configured.'), { status: 503 });
+  const prepared = await db.transaction(async tx => {
+    const { rows: [campaign] } = await tx.query(`
+      SELECT c.*, s.parameters AS mediator_parameters, s.checked_through AS mediator_checked_through,
+             s.has_more AS mediator_has_more, s.last_sync_at AS mediator_last_sync_at
+        FROM torn_lucky_draw.campaigns c
+        JOIN torn_lucky_draw.mediator_sync_state s ON s.campaign_id = c.id
+       WHERE c.id = $1 AND s.owner_player_id = $2
+       FOR UPDATE OF c, s
+    `, [campaignId, mediatorId]);
+    if (!campaign || Number(campaign.mediator_player_id) !== Number(mediatorId)) {
+      throw Object.assign(new Error('Mediator campaign not found.'), { status: 404 });
+    }
+    if (campaign.mediator_prize_status !== 'awaiting_deposit') return { idle: true, campaign };
+    if (campaign.mediator_last_sync_at && Number(campaign.mediator_last_sync_at) > now - 15000) {
+      throw Object.assign(new Error('Mediator log sync is already running. Wait a few seconds and retry.'), { status: 429 });
+    }
+    let parameters = campaign.mediator_parameters ?? {};
+    if (!campaign.mediator_has_more) {
+      const to = Math.floor(now / 1000);
+      const from = Math.max(0, Number(campaign.mediator_checked_through ?? parameters.from ?? to) - 300);
+      if (from >= to) return { idle: true, campaign };
+      parameters = { from: String(from), to: String(to), limit: '100' };
+    } else if (!parameters.to) {
+      parameters = { ...parameters, to: sec(now) };
+    }
+    await tx.query(
+      'UPDATE torn_lucky_draw.mediator_sync_state SET parameters = $2, last_sync_at = $3, last_error = NULL WHERE campaign_id = $1',
+      [campaignId, parameters, now],
+    );
+    return { campaign, parameters };
+  });
+  if (prepared.idle) return { idle: true, status: prepared.campaign?.mediator_prize_status ?? 'not_found' };
+  const { rows: [credential] } = await db.query(
+    'SELECT encrypted_key FROM torn_lucky_draw.api_credentials WHERE player_id = $1', [mediatorId],
+  );
+  if (!credential) throw Object.assign(new Error('Unnyan must sign in with the Torn API key to sync mediator deposits.'), { status: 409 });
+  const key = decryptTornKey(credential.encrypted_key, credentialSecret);
+  const types = receivedLogTypeIds(await torn('/torn/logtypes', key));
+  const payload = await torn('/user/log?' + new URLSearchParams({ ...prepared.parameters, log: types }).toString(), key);
+  const events = campaignReceivedLogs(payload, prepared.campaign.mediator_prize_token);
+  const next = nextReceivedLogParameters(payload, prepared.parameters);
+  return db.transaction(async tx => {
+    const { rows: [sync] } = await tx.query(
+      'SELECT * FROM torn_lucky_draw.mediator_sync_state WHERE campaign_id = $1 FOR UPDATE', [campaignId],
+    );
+    const canonical = value => JSON.stringify(Object.entries(value ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+    if (!sync || canonical(sync.parameters) !== canonical(prepared.parameters)) {
+      throw Object.assign(new Error('Another mediator sync advanced this campaign. Refresh and retry.'), { status: 409 });
+    }
+    for (const event of events) {
+      if (event.kind !== 'item') {
+        await tx.query(
+          "UPDATE torn_lucky_draw.campaigns SET mediator_prize_status = 'review_required' WHERE id = $1 AND mediator_prize_status = 'awaiting_deposit'",
+          [campaignId],
+        );
+        continue;
+      }
+      await tx.query(`
+        INSERT INTO torn_lucky_draw.mediator_deposits (
+          campaign_id, log_id, sender_player_id, received_at, kind, assets, message
+        ) VALUES ($1, $2, $3, $4, 'item', $5, $6)
+        ON CONFLICT (campaign_id, log_id) DO NOTHING
+      `, [campaignId, event.id, event.sender, event.timestamp * 1000, JSON.stringify(event.assets), event.message]);
+    }
+    const completedThrough = next === null ? Number(prepared.parameters.to) : null;
+    const nextParameters = next ?? {
+      from: String(Math.max(0, Number(prepared.parameters.to) - 300)),
+      to: String(Math.floor(now / 1000)),
+      limit: '100',
+    };
+    await tx.query(
+      'UPDATE torn_lucky_draw.mediator_sync_state SET parameters = $2, checked_through = coalesce($3, checked_through), has_more = $4, last_error = NULL WHERE campaign_id = $1',
+      [campaignId, nextParameters, completedThrough, next !== null],
+    );
+    if (next !== null) return { matched: events.length, hasMore: true, status: prepared.campaign.mediator_prize_status };
+    const { rows: deposits } = await tx.query(
+      'SELECT sender_player_id, assets FROM torn_lucky_draw.mediator_deposits WHERE campaign_id = $1',
+      [campaignId],
+    );
+    const expectedRows = Array.isArray(prepared.campaign.mediator_prize_requirements)
+      ? prepared.campaign.mediator_prize_requirements
+      : JSON.parse(prepared.campaign.mediator_prize_requirements ?? '[]');
+    const expected = new Map(expectedRows.map(item => [Number(item.item_id), Number(item.quantity)]));
+    const actual = new Map();
+    let unexpectedSender = false;
+    for (const deposit of deposits) {
+      if (Number(deposit.sender_player_id) !== Number(prepared.campaign.creator_id)) {
+        unexpectedSender = true;
+        continue;
+      }
+      const assets = Array.isArray(deposit.assets) ? deposit.assets : JSON.parse(deposit.assets ?? '[]');
+      for (const asset of assets) {
+        const id = Number(asset.item_id);
+        actual.set(id, (actual.get(id) ?? 0) + Number(asset.quantity));
+      }
+    }
+    const hasUnexpectedItems = [...actual.keys()].some(id => !expected.has(id));
+    const exceeded = [...actual].some(([id, quantity]) => quantity > (expected.get(id) ?? 0));
+    const complete = expected.size > 0 && [...expected].every(([id, quantity]) => actual.get(id) === quantity);
+    let status = 'awaiting_deposit';
+    if (unexpectedSender || hasUnexpectedItems || exceeded) status = 'review_required';
+    else if (complete) status = 'ready';
+    if (status !== prepared.campaign.mediator_prize_status) {
+      await tx.query(
+        'UPDATE torn_lucky_draw.campaigns SET mediator_prize_status = $2, mediator_prize_deposited_at = CASE WHEN $2 = \'ready\' THEN $3 ELSE mediator_prize_deposited_at END WHERE id = $1',
+        [campaignId, status, now],
+      );
+      if (status === 'ready') {
+        await tx.query(
+          'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+          [randomUUID(), prepared.campaign.creator_id, campaignId, 'mediator_prize_ready', 'Item prizes secured', 'Unnyan has received and verified the exact item-prize deposit. Campaign enrollment can now proceed.', now],
+        );
+        await tx.query(
+          'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+          [campaignId, mediatorId, 'mediator_prize_secured', 'public', JSON.stringify({ mediatorId, itemCount: expectedRows.length }), now],
+        );
+      }
+    }
+    return { matched: events.length, hasMore: false, status };
+  });
+}
