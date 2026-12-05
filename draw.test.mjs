@@ -122,13 +122,14 @@ test('free entries are durable across sessions and the scheduled result is publi
     [transferCampaign.id],
   );
   assert.equal(receiptCount.count, 0);
-  // Seed only the derived verified entrant needed to exercise the independent draw-finalization path.
-  await postgres.query(`
-    INSERT INTO torn_lucky_draw.submissions (
-      id, campaign_id, player_id, player_name, quantity, tickets, transfer_reference,
-      evidence, status, created_at
-    ) VALUES ($1, $2, 2, 'Player 2', 10, 1, 'test-fixture', 'test fixture only', 'approved', $3)
-  `, ['00000000-0000-4000-8000-000000000001', transferCampaign.id, Date.now()]);
+  const { rows: [verifiedParticipant] } = await postgres.query(
+    "SELECT player_id, quantity, status, evidence FROM torn_lucky_draw.submissions WHERE campaign_id = $1",
+    [transferCampaign.id],
+  );
+  assert.equal(verifiedParticipant.player_id, 2);
+  assert.equal(verifiedParticipant.quantity, 10);
+  assert.equal(verifiedParticipant.status, 'approved');
+  assert.match(verifiedParticipant.evidence, /Original log payload is not retained/);
   const closedAt = Date.now() - 1000;
   await postgres.query('UPDATE torn_lucky_draw.campaigns SET closes_at = $2 WHERE id = $1', [transferCampaign.id, closedAt]);
   await postgres.query(
