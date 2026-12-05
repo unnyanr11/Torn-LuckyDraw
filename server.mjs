@@ -524,6 +524,18 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           [reportReviewMatch[1], Number(reportReviewMatch[2]), status, note, viewer.id, now],
         );
         if (!rows.length) throw new RequestError(404, 'Report not found.');
+        await db.query(
+          `INSERT INTO torn_lucky_draw.notifications
+            (id, player_id, campaign_id, event_type, title, message, created_at)
+           VALUES ($1, $2, $3, 'report_reviewed', $4, $5, $6)
+           ON CONFLICT (player_id, campaign_id, event_type)
+           DO UPDATE SET title = EXCLUDED.title, message = EXCLUDED.message,
+             created_at = EXCLUDED.created_at, read_at = NULL`,
+          [crypto.randomUUID(), Number(reportReviewMatch[2]), reportReviewMatch[1],
+            'Your campaign report was reviewed',
+            status === 'reviewed_action' ? 'The Lucky Draw team reviewed your report and recorded action.' : 'The Lucky Draw team reviewed your report and did not take further action.',
+            now],
+        );
         return send(200, { reviewed: true, status });
       }
 
