@@ -297,6 +297,19 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.ok(Array.isArray(refreshedMediatorLedger.inventoryTransactions), 'administrator response includes item transaction history');
   assert.equal(Number(refreshedMediatorLedger.inventoryReconciliation?.missing_in_ledger), 0, 'all verified incoming mediator movements are present in the immutable ledger');
   assert.ok(Number(refreshedMediatorLedger.inventoryReconciliation?.expected_incoming_movements) >= 2, 'reconciliation includes entry and prize-deposit movements');
+  for (const field of [
+    'expected_movements', 'recorded_movements', 'missing_movements',
+    'expected_reservations', 'recorded_reservations', 'missing_reservations',
+    'expected_pending_refunds', 'recorded_pending_refunds', 'missing_pending_refunds',
+    'expected_verified_refunds', 'recorded_verified_refunds', 'missing_verified_refunds',
+    'expected_deliveries', 'recorded_deliveries', 'missing_deliveries',
+  ]) {
+    assert.ok(Number.isInteger(Number(refreshedMediatorLedger.inventoryReconciliation?.[field])),
+      'full reconciliation exposes numeric ' + field);
+  }
+  assert.equal(Number(refreshedMediatorLedger.inventoryReconciliation?.missing_movements), 0,
+    'all expected incoming, reservation, refund and delivery movements are recorded');
+
   assert.ok(refreshedMediatorLedger.inventoryTransactions.some(item =>
     item.campaign_id === fixedItemPrizeCampaign.id &&
     item.movement_type === 'received_prize_deposit' &&
