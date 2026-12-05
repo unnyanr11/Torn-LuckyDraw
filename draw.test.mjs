@@ -214,8 +214,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   refundToken = pendingRefund.refund_token;
   assert.match(refundToken, /^RF-[A-F0-9]{20}$/);
   assert.equal(pendingRefund.refund_verified_at, null);
-  const handler = server.listeners('request')[0];
-  const verification = await handler.processRefundVerifications();
+  const handlerForRefunds = server.listeners('request')[0];
+  const verification = await handlerForRefunds.processRefundVerifications();
   assert.equal(verification.verified, 1);
   const { rows: [verifiedRefund] } = await postgres.query(
     'SELECT refund_verified_at, refund_received_log_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
