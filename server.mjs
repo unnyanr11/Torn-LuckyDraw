@@ -836,7 +836,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           SELECT c.title, r.refund_verified_at AS verified_at
             FROM torn_lucky_draw.refund_tasks r
             JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
-           WHERE c.creator_id = $1 AND r.refund_verified_at IS NOT NULL
+           WHERE c.creator_id = $1 AND coalesce(r.refund_from_player_id, c.creator_id) = c.creator_id AND r.refund_verified_at IS NOT NULL
            ORDER BY r.refund_verified_at DESC LIMIT 5
         `, [campaign.creator_id]);
         const { rows: [hostAccount] } = await db.query(
