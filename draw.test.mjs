@@ -37,6 +37,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/014_campaign_deletion_guard.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/015_refund_reminders_and_escalation.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/016_host_feedback_and_disputes.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/017_host_dispute_moderation_audit.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -47,6 +48,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   let transferToken;
   let refundToken;
   let prizeToken;
+  process.env.LUCKY_DRAW_ADMIN_IDS = '9';
   const server = createApp({
     database, origin, credentialSecret: 'a'.repeat(64),
     verify: async key => ({ id: Number(key.slice(-1)), name: 'Player ' + Number(key.slice(-1)) }),
@@ -88,7 +90,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal((await post('/api/login', { key: keyFor(1) })).status, 403);
   assert.equal((await post('/api/register', { key: keyFor(1), name: 'Player 9', tornId: '1' })).status, 400);
   assert.equal((await post('/api/register', { key: keyFor(1), name: 'Player 1', tornId: '9' })).status, 400);
-  for (const id of [1, 2, 3]) assert.equal((await register(keyFor(id))).status, 200);
+  for (const id of [1, 2, 3, 9]) assert.equal((await register(keyFor(id))).status, 200);
   assert.equal((await register(keyFor(1))).status, 409);
   const host = await login(keyFor(1));
   const player = await login(keyFor(2));
@@ -361,8 +363,25 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal((await post(disputePath, { category: 'fairness_concern', details: 'A second dispute.' }, player)).status, 200);
   const { rows: feedbackRows } = await postgres.query('SELECT rating, private_note FROM torn_lucky_draw.host_feedback WHERE campaign_id = $1', [id]);
   assert.deepEqual(feedbackRows.map(row => [row.rating, row.private_note]), [[4, 'Good communication.']]);
-  const { rows: disputeRows } = await postgres.query('SELECT category, details, status FROM torn_lucky_draw.host_disputes WHERE campaign_id = $1', [id]);
+  const { rows: disputeRows } = await postgres.query('SELECT id, category, details, status FROM torn_lucky_draw.host_disputes WHERE campaign_id = $1', [id]);
   assert.deepEqual(disputeRows.map(row => [row.category, row.details, row.status]), [['fairness_concern', 'The draw rules were not followed.', 'open']]);
+  const adminDisputesPath = '/api/admin/host-disputes';
+  assert.equal((await fetch(base + adminDisputesPath, { headers: { cookie: player } })).status, 403);
+  assert.equal((await post(adminDisputesPath + '/' + disputeRows[0].id + '/review', { status: 'substantiated' }, player)).status, 403);
+  const admin = await login(keyFor(9));
+  const adminQueue = await (await fetch(base + adminDisputesPath, { headers: { cookie: admin } })).json();
+  assert.equal(adminQueue.disputes.length, 1);
+  assert.equal(adminQueue.disputes[0].reporter_id, 2);
+  const reviewResponse = await post(adminDisputesPath + '/' + disputeRows[0].id + '/review', {
+    status: 'substantiated', adminNote: 'Compared the campaign evidence.'
+  }, admin);
+  assert.equal(reviewResponse.status, 200);
+  const reviewResult = await reviewResponse.json();
+  assert.equal(reviewResult.dispute.status, 'substantiated');
+  assert.equal(Number(reviewResult.dispute.reviewed_by), 9);
+  const { rows: auditedDispute } = await postgres.query('SELECT status, admin_note, reviewed_by, reviewed_at FROM torn_lucky_draw.host_disputes WHERE id = $1', [disputeRows[0].id]);
+  assert.deepEqual([auditedDispute[0].status, auditedDispute[0].admin_note, Number(auditedDispute[0].reviewed_by)], ['substantiated', 'Compared the campaign evidence.', 9]);
+  assert.ok(auditedDispute[0].reviewed_at);
   const profileAfterRating = await (await fetch(base + '/api/hosts/1')).json();
   assert.equal(profileAfterRating.stats.averageRating, 4);
   assert.equal(profileAfterRating.stats.ratingCount, 1);
@@ -373,7 +392,6 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(participantCampaignDetails.canReviewHost, true);
   assert.equal(participantCampaignDetails.hostFeedbackSubmitted, true);
   assert.equal(participantCampaignDetails.hostDisputeSubmitted, true);
-  await postgres.query("UPDATE torn_lucky_draw.host_disputes SET status = 'substantiated', reviewed_at = now() WHERE campaign_id = $1", [id]);
   const profileAfterReview = await (await fetch(base + '/api/hosts/1')).json();
   assert.equal(profileAfterReview.stats.confirmedDisputes, 1);
 });
