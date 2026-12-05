@@ -434,6 +434,13 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           if (!label || label.length > 160) throw new RequestError(400, 'Enter an evidence title of up to 160 characters.');
           const bytes = await readBinary(req, 8 * 1024 * 1024);
           if (!evidenceFileType(type, bytes)) throw new RequestError(400, 'The file content does not match its declared file type.');
+          const { rows: [usage] } = await db.query(`
+            SELECT count(*)::integer AS file_count, coalesce(sum(evidence_size_bytes), 0)::bigint AS total_bytes
+              FROM torn_lucky_draw.host_dispute_activity
+             WHERE dispute_id = $1 AND event_type = 'evidence_added' AND evidence_storage_path IS NOT NULL
+          `, [fileUploadMatch[1]]);
+          if (usage.file_count >= 10) throw new RequestError(409, 'A dispute can have at most 10 uploaded evidence files.');
+          if (Number(usage.total_bytes) + bytes.length > 40 * 1024 * 1024) throw new RequestError(413, 'Uploaded evidence for this dispute cannot exceed 40 MB in total.');
           const objectPath = fileUploadMatch[1] + '/' + randomUUID() + '.' + evidenceExtension[type];
           const uploadResponse = await storageFetch(storagePathUrl(objectPath), {
             method: 'POST',
@@ -552,7 +559,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                       d.created_at DESC
              LIMIT 100
           `, [statusFilter]);
-          return send(200, { disputes: rows });
+          return send(200, { disputes: rows, evidenceUploadsEnabled: storageReady });
         }
         const match = /^\/api\/admin\/host-disputes\/([0-9a-f-]{36})\/review$/i.exec(pathname);
         const body = await readJson(req);
