@@ -441,6 +441,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const revealed = campaign.entry_mode !== 'transfer' || (campaign.reveal_at != null && Number(campaign.reveal_at) <= now);
         const publicCampaign = { ...campaign };
         delete publicCampaign.entry_token;
+        delete publicCampaign.refund_token;
         if (!revealed) {
           delete publicCampaign.winner_seed;
           publicCampaign.winner_id = null;
