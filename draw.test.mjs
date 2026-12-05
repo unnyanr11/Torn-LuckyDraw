@@ -64,6 +64,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   };
   let transferToken;
   let transferLogs = null;
+  process.env.LUCKY_DRAW_ADMIN_IDS = '9';
   const server = createApp({
     database, origin, credentialSecret: 'a'.repeat(64),
     verify: async key => ({ id: Number(key.slice(-1)), name: 'Player ' + Number(key.slice(-1)) }),
@@ -100,10 +101,11 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal((await post('/api/login', { key: keyFor(1) })).status, 403);
   assert.equal((await post('/api/register', { key: keyFor(1), name: 'Player 9', tornId: '1' })).status, 400);
   assert.equal((await post('/api/register', { key: keyFor(1), name: 'Player 1', tornId: '9' })).status, 400);
-  for (const id of [1, 2, 3]) assert.equal((await register(keyFor(id))).status, 200);
+  for (const id of [1, 2, 3, 9]) assert.equal((await register(keyFor(id))).status, 200);
   assert.equal((await register(keyFor(1))).status, 409);
   const host = await login(keyFor(1));
   const player = await login(keyFor(2));
+  const admin = await login(keyFor(9));
   const transfer = await post('/api/draws', {
     entryMode: 'transfer', title: 'Verified transfer campaign', description: 'Token-based entry',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
@@ -418,13 +420,25 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal((await post('/api/admin/reports/' + id + '/2/review', {
     status: 'reviewed_action', note: 'Reviewed the report and took action.',
   }, player)).status, 403);
+  const adminReports = await fetch(base + '/api/admin/reports', { headers: { cookie: admin } });
+  assert.equal(adminReports.status, 200);
+  assert.equal((await adminReports.json()).reports.length, 1);
+  assert.equal((await post('/api/admin/reports/' + id + '/2/review', {
+    status: 'reviewed_action', note: 'Reviewed the report and took action.',
+  }, admin)).status, 200);
   const { rows: [reportState] } = await postgres.query(
-    'SELECT status, reviewed_at, reviewed_by FROM torn_lucky_draw.draw_reports WHERE campaign_id = $1 AND reporter_id = 2',
+    'SELECT status, reviewed_at, reviewed_by, resolution_note FROM torn_lucky_draw.draw_reports WHERE campaign_id = $1 AND reporter_id = 2',
     [id],
   );
-  assert.equal(reportState.status, 'pending');
-  assert.equal(reportState.reviewed_at, null);
-  assert.equal(reportState.reviewed_by, null);
+  assert.equal(reportState.status, 'reviewed_action');
+  assert.ok(reportState.reviewed_at);
+  assert.equal(Number(reportState.reviewed_by), 9);
+  assert.equal(reportState.resolution_note, 'Reviewed the report and took action.');
+  const { rows: reportNotifications } = await postgres.query(
+    "SELECT event_type FROM torn_lucky_draw.notifications WHERE player_id = 2 AND campaign_id = $1",
+    [id],
+  );
+  assert.ok(reportNotifications.some(row => row.event_type === 'report_reviewed'));
 
   assert.equal((await post(entry, {}, player, 'https://example.org')).status, 403);
   assert.equal((await post(entry, {}, host)).status, 403);
