@@ -251,6 +251,30 @@ async function showCampaignDetails(draw, trigger) {
     if (Number.isFinite(Number(campaign.host_completed_campaigns))) {
       detailItem(overview, 'Host history', `${campaign.host_completed_campaigns} completed campaigns · ${campaign.host_cancelled_campaigns || 0} cancelled`);
     }
+    const reliability = campaign.host_reliability;
+    if (reliability) {
+      const assessed = Number(reliability.assessed || 0);
+      const reliabilityText = reliability.score == null
+        ? `Building history · ${reliability.verified} verified outcomes · ${reliability.overdue} overdue`
+        : `${reliability.score}/100 · ${reliability.verified} verified of ${assessed} assessed outcomes`;
+      detailItem(overview, 'Host reliability', reliabilityText);
+      detailItem(overview, 'Verified refunds', String(reliability.verifiedRefunds || 0));
+      detailItem(overview, 'Verified prize deliveries', String(reliability.verifiedPrizes || 0));
+      detailItem(overview, 'Overdue obligations', `${reliability.overdueRefunds || 0} refunds · ${reliability.overduePrizes || 0} prizes`);
+      if (Number(reliability.pending || 0) > 0) {
+        detailItem(overview, 'Still being verified', `${reliability.pendingRefunds || 0} refunds · ${reliability.pendingPrizes || 0} prizes`);
+      }
+      if (data.hostRefundHistory?.length) {
+        const history = detailSection(root, 'Recent verified refund history',
+          'An anonymized record of refunds confirmed by recipients’ incoming Torn logs.');
+        const list = element('ul', '');
+        list.className = 'detail-bullet-list';
+        for (const item of data.hostRefundHistory) {
+          list.append(element('li', `${item.title} · verified ${displayDate(item.verified_at)}`));
+        }
+        history.append(list);
+      }
+    }
     const statusText = campaign.cancelled_at ? 'Cancelled'
       : campaign.drawn_at ? 'Finalized'
         : campaign.paused_at != null ? 'Paused by host'
