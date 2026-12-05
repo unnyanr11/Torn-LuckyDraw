@@ -483,6 +483,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, {
           campaign: publicCampaign, isHost, isAdmin, hostApiConnected: hostApiCredential.rows.length > 0, enrolled: participation.state === 'successful', participation,
           entryToken: viewer || isHost ? campaign.entry_token : null,
+          refundToken: isHost ? campaign.refund_token : null,
           isFavorite, activity: activity.rows,
           submissions: submissions.rows,
           refunds: refunds.rows, winners: winners.rows,
@@ -778,20 +779,21 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           entryItemId = Number(match.id);
         }
         const entryToken = 'TH-' + randomBytes(10).toString('hex').toUpperCase();
+        const refundToken = 'RF-' + randomBytes(10).toString('hex').toUpperCase();
         const syncParameters = { from: String(Math.floor(now / 1000)), limit: '100' };
         await db.transaction(async tx => {
           await tx.query(`
             INSERT INTO torn_lucky_draw.campaigns (
               id, title, description, closes_at, creator_id, entry_mode, audience, faction_id,
-              entry_token, entry_verification, entry_item, entry_item_id, quantity_per_ticket, max_tickets_per_player,
+              entry_token, refund_token, entry_verification, entry_item, entry_item_id, quantity_per_ticket, max_tickets_per_player,
               prize_mode, prizes, deposit_mode, maximum_deposit, minimum_entries,
               days_after_threshold, closing_policy, reveal_delay_hours, fair_entry_rules
             ) VALUES (
-              $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, 'token', $8, $9, $10, 1,
+              $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, $8, 'token', $9, $10, $11, 1,
               $11, $12, $13, $14, $15, $16, 'entry_threshold', $17, true
             )
           `, [
-            id, title, description, viewer.id, audience, factionId, entryToken, entryItem,
+            id, title, description, viewer.id, audience, factionId, entryToken, refundToken, entryItem,
             entryItemId, quantity, prizeMode, JSON.stringify(cleanPrizes), depositMode, maximumDeposit,
             minimumEntries, daysAfterThreshold, revealDelayHours,
           ]);
@@ -804,7 +806,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             [id, viewer.id, 'campaign_created', 'public', JSON.stringify({ title }), now],
           );
         });
-        return send(201, { id, entryToken });
+        return send(201, { id, entryToken, refundToken });
       }
 
       const overrideMatch = /^\/api\/draws\/([a-f0-9-]{36})\/winners\/(\d+)\/override$/.exec(pathname);
@@ -895,6 +897,84 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           `, [excludeMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), note]);
         });
         return send(200, { excluded: true, refundQueued: true });
+      }
+
+      const refundCheckMatch = /^\\/api\\/draws\\/([a-f0-9-]{36})\\/refunds\\/([A-Za-z0-9._~-]{1,200})\\/verify$/.exec(pathname);
+      if (req.method === 'POST' && refundCheckMatch) {
+        if (!viewer) throw new RequestError(401, 'Sign in to verify your refund.');
+        if (!credentialSecret) throw new RequestError(503, 'Refund verification is not configured.');
+        const { rows: [campaign] } = await db.query(
+          'SELECT creator_id, refund_token, created_at FROM torn_lucky_draw.campaigns WHERE id = $1',
+          [refundCheckMatch[1]],
+        );
+        if (!campaign) throw new RequestError(404, 'Campaign not found.');
+        if (Number(campaign.creator_id) === Number(viewer.id)) throw new RequestError(403, 'The host cannot verify their own refund.');
+        const { rows: [task] } = await db.query(
+          'SELECT sender_player_id, kind, assets, refunded_at, created_at FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND log_id = $2',
+          [refundCheckMatch[1], refundCheckMatch[2]],
+        );
+        if (!task || Number(task.sender_player_id) !== Number(viewer.id)) throw new RequestError(404, 'Refund task not found for your account.');
+        if (task.refunded_at != null) return send(200, { refunded: true, alreadyVerified: true });
+        const { rows: [credential] } = await db.query(
+          'SELECT encrypted_key FROM torn_lucky_draw.api_credentials WHERE player_id = $1', [viewer.id],
+        );
+        if (!credential) throw new RequestError(409, 'Sign out and sign in again to securely register your Torn API key.');
+        const ownKey = decryptTornKey(credential.encrypted_key, credentialSecret);
+        let matchingTransfer = null;
+        try {
+          const types = receivedLogTypeIds(await torn('/torn/logtypes', ownKey));
+          let parameters = {
+            from: String(Math.max(0, Math.floor(Number(task.created_at ?? campaign.created_at ?? now) / 1000))),
+            to: String(Math.floor(now / 1000)), limit: '100',
+          };
+          let pages = 0;
+          while (pages < 20) {
+            const query = new URLSearchParams({ ...parameters, log: types });
+            const payload = await torn('/user/log?' + query.toString(), ownKey);
+            const matches = campaignReceivedLogs(payload, campaign.refund_token);
+            matchingTransfer = matches.find(entry =>
+              Number(entry.sender) === Number(campaign.creator_id) &&
+              entry.timestamp * 1000 >= Number(task.created_at ?? 0) &&
+              entry.kind === task.kind &&
+              JSON.stringify([...entry.assets].sort((a,b) => (a.item_id ?? 0) - (b.item_id ?? 0) || a.quantity - b.quantity)) ===
+                JSON.stringify([...(Array.isArray(task.assets) ? task.assets : JSON.parse(task.assets))].sort((a,b) => (a.item_id ?? 0) - (b.item_id ?? 0) || a.quantity - b.quantity))
+            ) ?? null;
+            if (matchingTransfer) break;
+            const next = nextReceivedLogParameters(payload, parameters);
+            if (next === null) break;
+            parameters = next;
+            pages++;
+          }
+        } catch (error) {
+          throw new RequestError(503, error instanceof RequestError ? error.message : 'Your Torn received-transfer logs could not be checked. Try again shortly.');
+        }
+        if (!matchingTransfer) return send(200, { refunded: false, message: 'No matching refund transfer was found yet. Ask the host to include the campaign refund token and send the exact outstanding assets.' });
+        await db.transaction(async tx => {
+          const { rows: [locked] } = await tx.query(
+            'SELECT creator_id FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE', [refundCheckMatch[1]],
+          );
+          if (!locked) throw new RequestError(404, 'Campaign not found.');
+          const { rows: [updated] } = await tx.query(
+            'UPDATE torn_lucky_draw.refund_tasks SET refunded_at = $3, refund_reference = $4 WHERE campaign_id = $1 AND log_id = $2 AND sender_player_id = $5 AND refunded_at IS NULL RETURNING assets',
+            [refundCheckMatch[1], refundCheckMatch[2], now, matchingTransfer.id, viewer.id],
+          );
+          if (!updated) throw new RequestError(409, 'This refund was already confirmed.');
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.refund_events (campaign_id, log_id, assets, transfer_reference, created_at) VALUES ($1, $2, $3, $4, $5)',
+            [refundCheckMatch[1], refundCheckMatch[2], JSON.stringify(updated.assets), matchingTransfer.id, now],
+          );
+          if (refundCheckMatch[2].startsWith('submission-')) {
+            await tx.query(
+              'UPDATE torn_lucky_draw.submissions SET refunded_at = $3, refund_reference = $4 WHERE campaign_id = $1 AND id = $2 AND player_id = $5 AND refunded_at IS NULL',
+              [refundCheckMatch[1], refundCheckMatch[2].slice('submission-'.length), now, matchingTransfer.id, viewer.id],
+            );
+          }
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [refundCheckMatch[1], viewer.id, 'refund_verified', 'public', JSON.stringify({ playerId: viewer.id, transferReference: matchingTransfer.id }), now],
+          );
+        });
+        return send(200, { refunded: true, verified: true });
       }
 
       const refundMatch = /^\/api\/draws\/([a-f0-9-]{36})\/refunds\/([A-Za-z0-9._~-]{1,200})\/mark$/.exec(pathname);
