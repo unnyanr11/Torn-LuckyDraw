@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   campaignReceivedLogs,
+  refundReceivedLogs,
   nextReceivedLogParameters,
   receivedLogTypeIds,
 } from './lucky-draw-logs.mjs';
@@ -55,4 +56,22 @@ test('receive-log catalogue requires both official event types', () => {
     { id: 1, title: 'Money receive' }, { id: 2, title: 'Item receive' },
   ] }), '1,2');
   assert.throws(() => receivedLogTypeIds({ logtypes: [] }), /catalogue/);
+});
+
+test('refund parser accepts only exact refund-token incoming transfer logs', () => {
+  const refundToken = 'RF-ABCDEF0123456789ABCD';
+  const events = refundReceivedLogs({ log: [
+    { id: 'refund-1', timestamp: 200, details: { title: 'Item receive' },
+      data: { sender: 1, items: [{ id: 206, qty: 10 }], message: 'Refund ' + refundToken } },
+    { id: 'wrong-sender', timestamp: 201, details: { title: 'Item receive' },
+      data: { sender: 2, items: [{ id: 206, qty: 10 }], message: refundToken } },
+    { id: 'wrong-kind', timestamp: 202, details: { title: 'Money send' },
+      data: { sender: 1, money: 100, message: refundToken } },
+    { id: 'wrong-token', timestamp: 203, details: { title: 'Money receive' },
+      data: { sender: 1, money: 100, message: 'X' + refundToken + 'Y' } },
+  ] }, refundToken);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].sender, 1);
+  assert.deepEqual(events[0].assets, [{ item_id: 206, quantity: 10 }]);
+  assert.throws(() => refundReceivedLogs({ log: [] }, 'invalid'), /Invalid refund token/);
 });
