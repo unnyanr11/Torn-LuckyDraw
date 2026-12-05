@@ -982,7 +982,10 @@ async function showCampaignDetails(draw, trigger) {
 
 async function refresh() {
   const requested = ++revision;
-  const { viewer, isAdmin, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');\n  currentIsAdmin = Boolean(isAdmin);\n  $('open-admin-disputes').hidden = !currentIsAdmin;\n  $('open-admin-mediator').hidden = !currentIsAdmin;
+  const { viewer, isAdmin, campaigns } = await request(invitation ? '/api/draws?draw=' + invitation : '/api/draws');
+  currentIsAdmin = Boolean(isAdmin);
+  $('open-admin-disputes').hidden = !currentIsAdmin;
+  $('open-admin-mediator').hidden = !currentIsAdmin;
   if (requested !== revision) return;
   const previousViewerId = currentViewer?.id == null ? null : String(currentViewer.id);
   const nextViewerId = viewer?.id == null ? null : String(viewer.id);
