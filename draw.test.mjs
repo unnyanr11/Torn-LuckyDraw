@@ -220,8 +220,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   const refundMarked = await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'TORN-REFUND-001' }, host);
   assert.equal(refundMarked.status, 200);
   const { rows: [markedRefund] } = await postgres.query(
-    'SELECT refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
-    [insufficientCampaign.id],
+    'SELECT refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND log_id = $2',
+    [insufficientCampaign.id, 'insufficient-receipt'],
   );
   assert.equal(markedRefund.refund_reference, 'TORN-REFUND-001');
   assert.ok(markedRefund.refunded_at);
