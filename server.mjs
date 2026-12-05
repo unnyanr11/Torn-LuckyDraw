@@ -90,9 +90,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   const logReadCache = new Map();
   const logReadInFlight = new Map();
 
-  async function readCampaignHostLogs(campaign, now = Date.now()) {
+  async function readCampaignHostLogs(campaign, now = Date.now(), forceRefresh = false) {
     const cached = logReadCache.get(campaign.id);
-    if (cached && cached.expiresAt > now) return cached.value;
+    if (!forceRefresh && cached && cached.expiresAt > now) return cached.value;
     if (logReadInFlight.has(campaign.id)) return logReadInFlight.get(campaign.id);
     const pending = (async () => {
       if (!credentialSecret) throw new RequestError(503, 'Campaign log verification is not configured.');
@@ -227,7 +227,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         let participation = { state: 'not_checked', reason: null, transfer: null, checkedAt: null };
         if (viewer && !isHost && campaign.entry_mode === 'transfer') {
           try {
-            const logRead = await readCampaignHostLogs(campaign, now);
+            const logRead = await readCampaignHostLogs(campaign, now, url.searchParams.get('refresh') === '1');
             const ownMatches = logRead.matches
               .filter(entry => Number(entry.sender) === Number(viewer.id))
               .sort((a, b) => b.timestamp - a.timestamp);
