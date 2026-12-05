@@ -170,6 +170,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(participantDetails.entryToken, transferCampaign.entryToken);
   assert.equal(participantDetails.enrolled, true);
   assert.equal(participantDetails.entryDetected, false);
+  const hostSyncDenied = await post('/api/draws/' + transferCampaign.id + '/sync', {}, host);
+  assert.equal(hostSyncDenied.status, 403, 'the host cannot sync item receipts from the mediator account');
   const synced = await post('/api/draws/' + transferCampaign.id + '/sync', {}, unnyanAdmin);
   assert.equal(synced.status, 200);
   const syncResult = await synced.json();
@@ -252,6 +254,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   const mediatorAdminList = await fetch(base + '/api/admin/mediator/campaigns', { headers: { cookie: unnyanAdmin } });
   assert.equal(mediatorAdminList.status, 200);
   assert.ok((await mediatorAdminList.json()).campaigns.some(item => item.id === fixedItemPrizeCampaign.id));
+  const hostMediatorList = await fetch(base + '/api/admin/mediator/campaigns', { headers: { cookie: host } });
+  assert.equal(hostMediatorList.status, 403, 'ordinary hosts cannot access the mediator console');
   const handlerForMediator = server.listeners('request')[0];
   const mediatorDepositRun = await handlerForMediator.processMediatorPrizeDeposits();
   assert.equal(mediatorDepositRun.ready, 1);
@@ -302,6 +306,10 @@ test('free entries are durable across sessions and the scheduled result is publi
     [insufficientCampaign.id],
   );
   assert.equal(refundTask.log_id, 'insufficient-receipt');
+  const { rows: [refundOwner] } = await postgres.query(
+    'SELECT refund_from_player_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1', [insufficientCampaign.id],
+  );
+  assert.equal(refundOwner.refund_from_player_id, 4317919);
   assert.equal((await post('/api/draws/' + insufficientCampaign.id + '/refunds/insufficient-receipt/mark', { reference: 'HOST-CLAIM' }, host)).status, 404);
   const { rows: [pendingRefund] } = await postgres.query(
     'SELECT refund_token, refund_verified_at FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
