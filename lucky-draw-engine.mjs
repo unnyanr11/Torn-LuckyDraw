@@ -80,7 +80,7 @@ async function queueCampaignRefunds(tx, campaignId, reason, campaign) {
         INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
       `, [campaignId, 'submission-' + submission.id, submission.player_id,
-        campaign.entry_item_id == null ? 'money' : 'item', JSON.stringify(assets), reason]);
+        campaign.entry_item_id == null ? 'cash' : 'item', JSON.stringify(assets), reason]);
     }
   }
   const { rows } = await tx.query(
