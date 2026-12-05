@@ -73,7 +73,58 @@ async function loadAdminDisputes() {
         }, message => { statusNode.textContent = message; });
         actions.append(button);
       }
-      item.append(actions); root.append(item);
+      item.append(actions);
+      const investigation = element('section', '');
+      investigation.className = 'admin-investigation';
+      investigation.append(element('h4', 'Investigation history'));
+      const timeline = element('div', '');
+      timeline.className = 'admin-investigation-timeline';
+      timeline.append(element('p', 'Loading activity…'));
+      investigation.append(timeline);
+      const entryForm = document.createElement('form');
+      entryForm.className = 'admin-investigation-form';
+      const noteField = document.createElement('textarea');
+      noteField.name = 'note'; noteField.maxLength = 4000;
+      noteField.placeholder = 'Add a private investigation note (optional)';
+      const labelField = document.createElement('input');
+      labelField.name = 'evidenceLabel'; labelField.maxLength = 160;
+      labelField.placeholder = 'Evidence title (required with link)';
+      const urlField = document.createElement('input');
+      urlField.name = 'evidenceUrl'; urlField.type = 'url'; urlField.maxLength = 2048;
+      urlField.placeholder = 'https://… evidence link (optional)';
+      const add = element('button', 'Add to investigation');
+      add.type = 'submit'; add.className = 'secondary';
+      entryForm.append(noteField, labelField, urlField, add);
+      entryForm.onsubmit = event => {
+        event.preventDefault();
+        void act(add, async () => {
+          await request('/api/admin/host-disputes/' + encodeURIComponent(dispute.id) + '/activity', {
+            note: noteField.value.trim(), evidenceLabel: labelField.value.trim(), evidenceUrl: urlField.value.trim(),
+          });
+          await loadAdminDisputes();
+        }, message => { statusNode.textContent = message; });
+      };
+      investigation.append(entryForm);
+      item.append(investigation);
+      root.append(item);
+      request('/api/admin/host-disputes/' + encodeURIComponent(dispute.id) + '/activity').then(({ activity }) => {
+        timeline.replaceChildren();
+        if (!activity.length) timeline.append(element('p', 'No investigation activity yet.'));
+        for (const event of activity) {
+          const entry = element('article', '');
+          entry.className = 'admin-investigation-event';
+          entry.append(element('strong', event.event_type.replaceAll('_', ' ')),
+            element('small', event.actor_name + ' · ' + displayDate(event.created_at)));
+          if (event.note) entry.append(element('p', event.note));
+          if (event.previous_status && event.new_status) entry.append(element('p', event.previous_status + ' → ' + event.new_status));
+          if (event.evidence_url) {
+            const link = element('a', event.evidence_label || 'Open evidence');
+            link.href = event.evidence_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+            entry.append(link);
+          }
+          timeline.append(entry);
+        }
+      }).catch(error => timeline.replaceChildren(element('p', error.message)));
     }
     statusNode.textContent = data.disputes.length === 100 ? 'Showing the latest 100 matching reports.' : '';
   } catch (error) {
