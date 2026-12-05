@@ -225,6 +225,56 @@ test('free entries are durable across sessions and the scheduled result is publi
   const adminRevealedDetails = await (await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: unnyanAdmin } })).json();
   assert.match(adminRevealedDetails.winners[0].prize_token, /^PR-[A-F0-9]{20}$/);
   assert.ok(adminRevealedDetails.winners[0].prize_received_log_id);
+  const fixedItemPrizeResponse = await post('/api/draws', {
+    entryMode: 'transfer', title: 'Mediator-secured fixed item prize', description: 'Host prize must be deposited first',
+    audience: 'all', entryItem: 'Cash', quantityPerTicket: 100000,
+    prizeMode: 'fixed', prizes: [{ item: 'Xanax', quantity: 2 }],
+    depositMode: 'fixed', minimumEntries: 1, daysAfterThreshold: 7, revealDelayHours: 48,
+  }, host);
+  assert.equal(fixedItemPrizeResponse.status, 201);
+  const fixedItemPrizeCampaign = await fixedItemPrizeResponse.json();
+  mediatorDepositToken = fixedItemPrizeCampaign.mediatorPrizeToken;
+  assert.match(mediatorDepositToken, /^MP-[A-F0-9]{20}$/);
+  assert.equal(fixedItemPrizeCampaign.mediatorPlayerId, 4317919);
+  const { rows: [fixedPrizeStored] } = await postgres.query(
+    'SELECT mediator_enabled, mediator_prize_status, mediator_prize_requirements FROM torn_lucky_draw.campaigns WHERE id = $1',
+    [fixedItemPrizeCampaign.id],
+  );
+  assert.equal(fixedPrizeStored.mediator_enabled, true);
+  assert.equal(fixedPrizeStored.mediator_prize_status, 'awaiting_deposit');
+  assert.deepEqual(JSON.parse(fixedPrizeStored.mediator_prize_requirements), [{ item_id: 206, item: 'Xanax', quantity: 2 }]);
+  const lockedEnrollment = await post('/api/draws/' + fixedItemPrizeCampaign.id + '/enroll', {}, player);
+  assert.equal(lockedEnrollment.status, 409, 'participants cannot enroll before item prizes are secured');
+  const hostDepositDetails = await (await fetch(base + '/api/draws/' + fixedItemPrizeCampaign.id, { headers: { cookie: host } })).json();
+  assert.equal(hostDepositDetails.mediatorPrizeToken, mediatorDepositToken);
+  const mediatorAdminList = await fetch(base + '/api/admin/mediator/campaigns', { headers: { cookie: unnyanAdmin } });
+  assert.equal(mediatorAdminList.status, 200);
+  assert.ok((await mediatorAdminList.json()).campaigns.some(item => item.id === fixedItemPrizeCampaign.id));
+  const handlerForMediator = server.listeners('request')[0];
+  const mediatorDepositRun = await handlerForMediator.processMediatorPrizeDeposits();
+  assert.equal(mediatorDepositRun.ready, 1);
+  const { rows: [securedPrize] } = await postgres.query(
+    'SELECT mediator_prize_status, mediator_prize_deposited_at FROM torn_lucky_draw.campaigns WHERE id = $1',
+    [fixedItemPrizeCampaign.id],
+  );
+  assert.equal(securedPrize.mediator_prize_status, 'ready');
+  assert.ok(securedPrize.mediator_prize_deposited_at);
+  const depositEnrollment = await post('/api/draws/' + fixedItemPrizeCampaign.id + '/enroll', {}, player);
+  assert.equal(depositEnrollment.status, 200, 'enrollment opens after exact item deposit verification');
+
+  const cashOnlyResponse = await post('/api/draws', {
+    entryMode: 'transfer', title: 'Cash-only unchanged route', description: '',
+    audience: 'all', entryItem: 'Cash', quantityPerTicket: 100000,
+    prizeMode: 'fixed', prizes: [{ item: 'Cash', quantity: 50000 }],
+    depositMode: 'fixed', minimumEntries: 1, daysAfterThreshold: 7, revealDelayHours: 48,
+  }, host);
+  assert.equal(cashOnlyResponse.status, 201);
+  const cashOnlyCampaign = await cashOnlyResponse.json();
+  const { rows: [cashOnlyStored] } = await postgres.query(
+    'SELECT mediator_enabled FROM torn_lucky_draw.campaigns WHERE id = $1', [cashOnlyCampaign.id],
+  );
+  assert.equal(cashOnlyStored.mediator_enabled, false, 'cash-only campaigns keep the original host route');
+
   const insufficientResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Insufficient entry campaign', description: '',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
