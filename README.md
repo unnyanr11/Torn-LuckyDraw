@@ -16,6 +16,8 @@ Use Node.js 24 or later and run `npm ci`. In the Supabase dashboard, open **Conn
 | `PUBLIC_ORIGIN` | Public HTTPS origin. Defaults to `http://localhost:3000` for local use on the default port |
 | `LUCKY_DRAW_KEY_ENCRYPTION_SECRET` | Required for transfer campaigns. Generate a 32-byte key with `openssl rand -hex 32` and store it as a private hosting secret. Never commit it or share it. |
 | `LUCKY_DRAW_ADMIN_IDS` | Comma-separated Torn player IDs allowed to use audited winner replacement and the private dispute moderation dashboard. Keep this list restricted. |
+
+The Torn account **Unnyan (player ID `4317919`)** is the permanent platform administrator and mediator. After signing in with that Torn account, the app automatically exposes admin-only pages and controls, including dispute moderation. `LUCKY_DRAW_ADMIN_IDS` can grant additional administrator access; it does not need to include Unnyan.
 | `SUPABASE_URL` | Supabase project API URL used by the server for private dispute evidence storage. |
 | `SUPABASE_SECRET_KEY` | Server-only Supabase secret key (or legacy service-role key via `SUPABASE_SERVICE_ROLE_KEY`) used for private Storage uploads and downloads. Never expose it to the browser or commit it. |
 | `CRON_SECRET` | Secret bearer token required by `/api/cron/transfer-sync` when invoking scheduled transfer and refund-log processing. |
