@@ -12,6 +12,7 @@ const expiry = 12 * 60 * 60 * 1000;
 const loadAssets = () => new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/campaign', ['index.html', 'text/html; charset=utf-8']],
+  ['/host', ['index.html', 'text/html; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
   ['/motion.mjs', ['motion.mjs', 'text/javascript; charset=utf-8']],
   ['/draw-invitation.mjs', ['draw-invitation.mjs', 'text/javascript; charset=utf-8']],
