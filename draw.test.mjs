@@ -240,7 +240,8 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(queuedCancellationRefund.log_id, 'submission-' + submissionId);
   assert.equal(queuedCancellationRefund.sender_player_id, 2);
   assert.equal(queuedCancellationRefund.kind, 'item');
-  assert.equal(JSON.parse(queuedCancellationRefund.assets)[0].item_id, 206);
+  const queuedAssets = typeof queuedCancellationRefund.assets === 'string' ? JSON.parse(queuedCancellationRefund.assets) : queuedCancellationRefund.assets;
+  assert.equal(queuedAssets[0].item_id, 206);
   const cancellationRefundMarked = await post('/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/mark', { reference: 'CANCEL-REFUND-001' }, host);
   assert.equal(cancellationRefundMarked.status, 200);
   const { rows: [cancelledSubmission] } = await postgres.query(
