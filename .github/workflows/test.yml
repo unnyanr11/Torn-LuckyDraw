@@ -25,4 +25,5 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: node --check public/app.mjs && node --check server.mjs && node --check lucky-draw-sync.mjs && node --check lucky-draw-engine.mjs
       - run: npm test
