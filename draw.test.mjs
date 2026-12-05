@@ -54,6 +54,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/006_transfer_sync.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/008_campaign_experience.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/009_campaign_delete_protection.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/010_host_accountability.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
