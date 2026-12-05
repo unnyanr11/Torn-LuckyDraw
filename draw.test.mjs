@@ -324,12 +324,26 @@ test('free entries are durable across sessions and the scheduled result is publi
     'expected_pending_refunds', 'recorded_pending_refunds', 'missing_pending_refunds',
     'expected_verified_refunds', 'recorded_verified_refunds', 'missing_verified_refunds',
     'expected_deliveries', 'recorded_deliveries', 'missing_deliveries',
+    'unexpected_movements',
   ]) {
     assert.ok(Number.isInteger(Number(refreshedMediatorLedger.inventoryReconciliation?.[field])),
       'full reconciliation exposes numeric ' + field);
   }
   assert.equal(Number(refreshedMediatorLedger.inventoryReconciliation?.missing_movements), 0,
     'all expected incoming, reservation, refund and delivery movements are recorded');
+  assert.equal(Number(refreshedMediatorLedger.inventoryReconciliation?.unexpected_movements), 0,
+    'the ledger has no unexpected records before the orphan detection check');
+
+  await postgres.query(`
+    INSERT INTO torn_lucky_draw.inventory_movements
+      (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
+       campaign_id, campaign_title, status, details)
+    VALUES ($1, $2, 'received_entry', 999999, 'Orphan test item', 1,
+            $3, 'Orphan reconciliation test', 'test', 'Synthetic orphan detection test')
+  `, ['orphan-reconciliation-test:' + Date.now(), Date.now(), fixedItemPrizeCampaign.id]);
+  const orphanCheck = await (await fetch(base + '/api/admin/mediator/campaigns', { headers: { cookie: unnyanAdmin } })).json();
+  assert.equal(Number(orphanCheck.inventoryReconciliation?.unexpected_movements), 1,
+    'reconciliation detects immutable ledger rows with no matching source record');
 
   assert.ok(refreshedMediatorLedger.inventoryTransactions.some(item =>
     item.campaign_id === fixedItemPrizeCampaign.id &&
