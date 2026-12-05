@@ -230,12 +230,12 @@ function displayDate(value) {
   return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString();
 }
 
-async function showCampaignDetails(draw, trigger) {
+async function showCampaignDetails(draw, trigger, forceRefresh = false) {
   const root = $('campaign-details-content');
   root.replaceChildren(element('p', 'Loading campaign details…'));
   openDialog(campaignDialog, trigger);
   try {
-    const data = await request('/api/draws/' + encodeURIComponent(draw.id));
+    const data = await request('/api/draws/' + encodeURIComponent(draw.id) + (forceRefresh ? '?refresh=1' : ''));
     const campaign = data.campaign;
     root.replaceChildren();
     root.classList.toggle('campaign-details-host', Boolean(data.isHost));
@@ -390,16 +390,37 @@ async function showCampaignDetails(draw, trigger) {
         };
         enrollment.append(signIn);
       } else {
-        const detected = Boolean(data.enrolled);
-        const statusBadge = element('span', detected ? 'ENTRY DETECTED' : 'AWAITING TRANSFER');
-        statusBadge.className = 'enrollment-status ' + (detected ? 'is-enrolled' : 'is-not-enrolled');
+        const participation = data.participation || { state: data.enrolled ? 'successful' : 'awaiting_transfer' };
+        const states = {
+          successful: ['ENTRY SUCCESSFUL', 'is-enrolled', "Your transfer was found in the host's Torn logs and passed the campaign rules."],
+          invalid: ['TRANSFER NOT VALID', 'is-not-enrolled', participation.reason || "The transfer did not meet this campaign's entry rules."],
+          pending: ['CHECK REQUIRED', 'is-not-enrolled', participation.reason || 'The transfer needs an eligibility check before it can count.'],
+          awaiting_transfer: ['AWAITING TRANSFER', 'is-not-enrolled', "No matching transfer was found in the host's Torn logs yet."],
+          checking_incomplete: ['CHECK INCOMPLETE', 'is-not-enrolled', participation.reason || 'The host log history could not be fully checked.'],
+          unavailable: ['CHECK TEMPORARILY UNAVAILABLE', 'is-not-enrolled', participation.reason || "The host's Torn logs could not be checked right now."],
+        };
+        const [label, style, explanation] = states[participation.state] || states.awaiting_transfer;
+        const statusBadge = element('span', label);
+        statusBadge.className = 'enrollment-status ' + style;
         const statusRow = element('div', '');
         statusRow.className = 'enrollment-status-row';
         statusRow.append(statusBadge);
-        statusRow.append(element('p', detected
-          ? 'A matching transfer was found in the host's Torn logs and passed the campaign rules.'
-          : 'We'll check the host's Torn logs directly when you open or refresh this campaign.'));
+        statusRow.append(element('p', explanation));
         enrollment.append(statusRow);
+        if (participation.transfer) {
+          const assets = (participation.transfer.assets || []).map(asset =>
+            asset.item_id ? `${asset.quantity} × item #${asset.item_id}` : `${asset.quantity} cash`);
+          detailItem(enrollment, 'Detected transfer', assets.join(', '));
+          detailItem(enrollment, 'Transfer date', displayDate(participation.transfer.timestamp));
+        }
+        if (participation.checkedAt) detailItem(enrollment, 'Last checked', displayDate(participation.checkedAt));
+        const recheck = element('button', 'Check again');
+        recheck.className = 'secondary';
+        recheck.type = 'button';
+        recheck.onclick = () => act(recheck, async () => {
+          await showCampaignDetails(draw, trigger, true);
+        });
+        enrollment.append(recheck);
       }
     }
     if (data.isHost && campaign.entry_mode === 'transfer' && campaign.drawn_at === null && campaign.cancelled_at === null) {
