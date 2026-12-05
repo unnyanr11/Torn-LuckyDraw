@@ -772,15 +772,18 @@ async function showCampaignDetails(draw, trigger) {
         await showCampaignDetails(draw, trigger);
         await refresh();
       });
-      const sync = element('button', 'Sync received transfers');
-      sync.disabled = campaign.paused_at != null;
-      sync.className = 'secondary';
-      sync.onclick = () => act(sync, async () => {
-        const result = await request('/api/draws/' + draw.id + '/sync', {});
-        status(`Sync checked ${result.matched ?? 0} matching transfers: ${result.counted ?? 0} counted, ${result.refunds ?? 0} flagged for refund, ${result.waiting ?? 0} awaiting eligibility.`);
-        await showCampaignDetails(draw, trigger);
-        await refresh();
-      });
+      let sync = null;
+      if (!campaign.mediator_enabled || Number(data.sync?.owner_player_id) === Number(currentViewer?.id)) {
+        sync = element('button', 'Sync received transfers');
+        sync.disabled = campaign.paused_at != null;
+        sync.className = 'secondary';
+        sync.onclick = () => act(sync, async () => {
+          const result = await request('/api/draws/' + draw.id + '/sync', {});
+          status(`Sync checked ${result.matched ?? 0} matching transfers: ${result.counted ?? 0} counted, ${result.refunds ?? 0} flagged for refund, ${result.waiting ?? 0} awaiting eligibility.`);
+          await showCampaignDetails(draw, trigger);
+          await refresh();
+        });
+      }
       const cancel = element('button', 'Cancel campaign');
       cancel.className = 'secondary';
       cancel.onclick = () => {
@@ -793,7 +796,7 @@ async function showCampaignDetails(draw, trigger) {
           await refresh();
         });
       };
-      actions.append(pause, sync, cancel);
+      actions.append(pause, ...(sync ? [sync] : []), cancel);
     }
     if (data.submissions?.length) {
       const submissions = detailSection(root, data.isHost ? 'Verified entries' : 'Your entries');
@@ -803,11 +806,11 @@ async function showCampaignDetails(draw, trigger) {
           `Status: ${submission.status} · ${new Date(Number(submission.created_at)).toLocaleString()}`);
       }
     }
-    if (campaign.entry_mode === 'transfer' && (data.isHost || data.receipts?.length)) {
+    if (campaign.entry_mode === 'transfer' && (data.isHost || data.isAdmin || data.receipts?.length)) {
       const receipts = detailSection(
         root,
-        data.isHost ? `All saved Torn logs (${data.receipts.length})` : 'Your saved transfer logs',
-        data.isHost
+        data.isHost || data.isAdmin ? `All saved Torn logs (${data.receipts.length})` : 'Your saved transfer logs',
+        data.isHost || data.isAdmin
           ? 'Every matching received-transfer log currently stored for this campaign. Logs are listed newest first.'
           : 'Only your own matching transfer logs are shown here.',
       );
