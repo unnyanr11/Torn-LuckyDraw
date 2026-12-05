@@ -745,6 +745,16 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             SELECT e.category, m.id
               FROM expected e
               LEFT JOIN torn_lucky_draw.inventory_movements m ON m.movement_key = e.movement_key
+          ), unexpected AS (
+            SELECT m.id
+              FROM torn_lucky_draw.inventory_movements m
+             WHERE m.movement_type IN (
+               'received_entry', 'received_prize_deposit', 'reserved_for_winner',
+               'refund_awaiting_verification', 'refund_verified', 'prize_delivered'
+             )
+               AND NOT EXISTS (
+                 SELECT 1 FROM expected e WHERE e.movement_key = m.movement_key
+               )
           )
           SELECT count(*)::integer AS expected_movements,
                  count(id)::integer AS recorded_movements,
@@ -764,7 +774,8 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                  count(*) FILTER (WHERE category = 'refund_verified' AND id IS NULL)::integer AS missing_verified_refunds,
                  count(*) FILTER (WHERE category = 'delivery')::integer AS expected_deliveries,
                  count(id) FILTER (WHERE category = 'delivery')::integer AS recorded_deliveries,
-                 count(*) FILTER (WHERE category = 'delivery' AND id IS NULL)::integer AS missing_deliveries
+                 count(*) FILTER (WHERE category = 'delivery' AND id IS NULL)::integer AS missing_deliveries,
+                 (SELECT count(*)::integer FROM unexpected) AS unexpected_movements
             FROM checked
         `);
         const { rows: inventoryTransactions } = await db.query(`
