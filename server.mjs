@@ -518,7 +518,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
              WHERE c.mediator_enabled = true
                AND lower(coalesce(c.entry_item, '')) <> 'cash'
                AND r.kind = 'item' AND r.state = 'counted'
-             GROUP BY (asset.value->>'item_id')::bigint, c.entry_item
+             GROUP BY (asset.value->>'item_id')::bigint, asset.value->>'item_id', c.entry_item
 
             UNION ALL
 
