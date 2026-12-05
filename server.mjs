@@ -379,8 +379,8 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const submissions = viewer
           ? await db.query(
             isHost || isAdmin
-              ? 'SELECT id, player_id, player_name, quantity, tickets, status, review_note, created_at, verified_level, verified_faction_id FROM torn_lucky_draw.submissions WHERE campaign_id = $1 ORDER BY created_at, id'
-              : 'SELECT id, player_id, player_name, quantity, tickets, status, created_at FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 ORDER BY created_at, id',
+              ? 'SELECT id, player_id, player_name, quantity, tickets, status, review_note, created_at, verified_level, verified_faction_id, refunded_at, refund_reference FROM torn_lucky_draw.submissions WHERE campaign_id = $1 ORDER BY created_at, id'
+              : 'SELECT id, player_id, player_name, quantity, tickets, status, created_at, refunded_at, refund_reference FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 ORDER BY created_at, id',
             isHost || isAdmin ? [campaign.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
