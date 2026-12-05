@@ -147,6 +147,32 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     });
   }
 
+  async function queueDuplicateTransferRefund(campaign, player, entry, now) {
+    const logId = 'duplicate-' + createHash('sha256').update(String(entry.id)).digest('hex').slice(0, 32);
+    return db.transaction(async tx => {
+      const { rows: [locked] } = await tx.query(
+        'SELECT drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+        [campaign.id],
+      );
+      if (!locked) return false;
+      const { rows: [approved] } = await tx.query(
+        "SELECT transfer_reference FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved' ORDER BY created_at, id LIMIT 1",
+        [campaign.id, player.id],
+      );
+      if (!approved) return false;
+      const originalReference = 'torn-log-' + createHash('sha256').update(String(entry.id)).digest('hex').slice(0, 32);
+      if (approved.transfer_reference === originalReference) return false;
+      await tx.query(`
+        INSERT INTO torn_lucky_draw.refund_tasks
+          (campaign_id, log_id, sender_player_id, kind, assets, reason)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (campaign_id, log_id) DO NOTHING
+      `, [campaign.id, logId, player.id, entry.kind, JSON.stringify(entry.assets),
+        'Additional valid transfer received after this player already had a verified entry.']);
+      return true;
+    });
+  }
+
   const logReadCache = new Map();
   const logReadInFlight = new Map();
 
@@ -303,16 +329,18 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                 database: db, campaign, playerId: viewer.id, credentialSecret, torn,
               });
               const { rows: [existingEntry] } = await db.query(
-                "SELECT 1 FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved' LIMIT 1",
+                "SELECT transfer_reference FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved' ORDER BY created_at, id LIMIT 1",
                 [campaign.id, viewer.id],
               );
-              let selected = existingEntry ? { state: 'counted', reason: 'A verified entry is already recorded for this player.', entry: ownMatches[0] } : null;
-              for (const entry of existingEntry ? [] : ownMatches) {
+              let selected = existingEntry
+                ? { state: 'counted', reason: 'A verified entry is already recorded for this player.', entry: null }
+                : null;
+              for (const entry of ownMatches) {
                 const decision = eligibility.eligible ? classifyReceivedTransfer({
                   campaign,
                   receipt: { sender: entry.sender, timestamp: entry.timestamp, kind: entry.kind, assets: entry.assets },
                   entryItemId: campaign.entry_item_id,
-                  alreadyEntered: selected?.state === 'counted',
+                  alreadyEntered: false,
                   enrolled: true,
                   level: eligibility.level ?? null,
                   factionId: eligibility.factionId ?? null,
@@ -324,12 +352,22 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                   reason: eligibility.reason,
                 };
                 if (decision.state === 'counted') {
-                  if (!selected || selected.state !== 'counted') selected = { state: 'counted', reason: decision.reason, entry, decision };
+                  const reference = 'torn-log-' + createHash('sha256').update(String(entry.id)).digest('hex').slice(0, 32);
+                  const isOriginal = existingEntry?.transfer_reference === reference;
+                  if (isOriginal) {
+                    if (!selected?.entry) selected = { state: 'counted', reason: 'Your verified entry is confirmed.', entry, decision };
+                    continue;
+                  }
+                  if (existingEntry || selected?.state === 'counted') {
+                    await queueDuplicateTransferRefund(campaign, viewer, entry, now);
+                    continue;
+                  }
+                  selected = { state: 'counted', reason: decision.reason, entry, decision };
                 } else if (!selected || selected.state !== 'counted') {
                   selected = { ...decision, entry };
                 }
               }
-              if (selected?.state === 'counted' && !existingEntry) {
+              if (selected?.state === 'counted' && !existingEntry && selected.entry) {
                 const saved = await persistVerifiedParticipant(
                   campaign, viewer, selected.entry, selected.decision, eligibility, now,
                 );
