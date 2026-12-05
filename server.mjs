@@ -935,7 +935,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             const matches = campaignReceivedLogs(payload, campaign.refund_token);
             matchingTransfer = matches.find(entry =>
               Number(entry.sender) === Number(campaign.creator_id) &&
-              entry.timestamp * 1000 >= Number(task.created_at ?? 0) &&
+              entry.timestamp * 1000 >= Number(task.created_at ?? 0) - 1000 &&
               entry.kind === task.kind &&
               JSON.stringify([...entry.assets].sort((a,b) => (a.item_id ?? 0) - (b.item_id ?? 0) || a.quantity - b.quantity)) ===
                 JSON.stringify([...(Array.isArray(task.assets) ? task.assets : JSON.parse(task.assets))].sort((a,b) => (a.item_id ?? 0) - (b.item_id ?? 0) || a.quantity - b.quantity))
