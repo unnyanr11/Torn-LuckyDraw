@@ -235,6 +235,13 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(storedWinner.quantity, 4);
   prizeToken = storedWinner.prize_token;
   assert.match(prizeToken, /^PR-[A-F0-9]{20}$/);
+  const { rows: [reservedPrizeMovement] } = await postgres.query(
+    "SELECT movement_type, quantity, status FROM torn_lucky_draw.inventory_movements WHERE movement_key = $1",
+    ['reserve:' + transferCampaign.id + ':1:206'],
+  );
+  assert.deepEqual(reservedPrizeMovement, {
+    movement_type: 'reserved_for_winner', quantity: 4, status: 'reserved',
+  }, 'winner insertion appends an exact reservation movement');
   const sealedResponse = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } });
   const sealedDetails = await sealedResponse.json();
   assert.equal(sealedDetails.winners.length, 0);
@@ -257,6 +264,14 @@ test('free entries are durable across sessions and the scheduled result is publi
   const adminRevealedDetails = await (await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: unnyanAdmin } })).json();
   assert.match(adminRevealedDetails.winners[0].prize_token, /^PR-[A-F0-9]{20}$/);
   assert.ok(adminRevealedDetails.winners[0].prize_received_log_id);
+  const { rows: [deliveredPrizeMovement] } = await postgres.query(
+    "SELECT movement_type, quantity, transaction_id, status FROM torn_lucky_draw.inventory_movements WHERE movement_key = $1",
+    ['delivery:' + transferCampaign.id + ':1:206'],
+  );
+  assert.deepEqual(deliveredPrizeMovement, {
+    movement_type: 'prize_delivered', quantity: 4,
+    transaction_id: 'prize-log-verified-1', status: 'verified_delivered',
+  }, 'verified incoming Torn log appends the delivery movement with source transaction');
   const fixedItemPrizeResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Mediator-secured fixed item prize', description: 'Host prize must be deposited first',
     audience: 'all', entryItem: 'Cash', quantityPerTicket: 100000,
@@ -465,6 +480,14 @@ test('free entries are durable across sessions and the scheduled result is publi
   refundToken = pendingRefund.refund_token;
   assert.match(refundToken, /^RF-[A-F0-9]{20}$/);
   assert.equal(pendingRefund.refund_verified_at, null);
+  const { rows: [awaitingRefundMovement] } = await postgres.query(
+    "SELECT movement_type, quantity, source_transaction_id, status FROM torn_lucky_draw.inventory_movements WHERE movement_key = $1",
+    ['refund_awaiting_verification:' + insufficientCampaign.id + ':insufficient-receipt:206'],
+  );
+  assert.deepEqual(awaitingRefundMovement, {
+    movement_type: 'refund_awaiting_verification', quantity: 10,
+    source_transaction_id: 'insufficient-receipt', status: 'awaiting_verification',
+  }, 'queued mediator refund appends an awaiting-verification movement');
   await assert.rejects(
     postgres.query('DELETE FROM torn_lucky_draw.campaigns WHERE id = $1', [insufficientCampaign.id]),
     /participant or audit history and cannot be deleted/,
@@ -503,6 +526,14 @@ test('free entries are durable across sessions and the scheduled result is publi
   );
   assert.ok(verifiedRefund.refund_verified_at);
   assert.equal(verifiedRefund.refund_received_log_id, 'refund-log-verified-1');
+  const { rows: [verifiedRefundMovement] } = await postgres.query(
+    "SELECT movement_type, quantity, transaction_id, source_transaction_id, status FROM torn_lucky_draw.inventory_movements WHERE movement_key = $1",
+    ['refund_verified:' + insufficientCampaign.id + ':insufficient-receipt:206'],
+  );
+  assert.deepEqual(verifiedRefundMovement, {
+    movement_type: 'refund_verified', quantity: 10,
+    transaction_id: 'refund-log-verified-1', source_transaction_id: 'insufficient-receipt', status: 'verified',
+  }, 'verified incoming refund appends a separate immutable movement');
   const hostRefundDetails = await (await fetch(base + '/api/draws/' + insufficientCampaign.id, { headers: { cookie: host } })).json();
   const playerRefundDetails = await (await fetch(base + '/api/draws/' + insufficientCampaign.id, { headers: { cookie: player } })).json();
   assert.equal(hostRefundDetails.refunds[0].refund_token, null, 'the host cannot use a mediator refund token');
