@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { createApp, verifyTornIdentity } from './server.mjs';
 import { drawInvitation, drawInvitationLink } from './public/draw-invitation.mjs';
 import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
+import { calculatePoolAllocation } from './pool-allocation.mjs';
 
 test('Torn identity verification checks the player against the key owner', async () => {
   const key = 'abcd1234abcd1234';
@@ -43,6 +44,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/019_private_dispute_evidence_storage.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/020_central_item_mediator.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/021_mediator_enable_flag.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/022_pool_allocations.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -563,4 +565,21 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(Number(uploadedEvent.evidence_size_bytes), pngBytes.length);
   const profileAfterReview = await (await fetch(base + '/api/hosts/1')).json();
   assert.equal(profileAfterReview.stats.confirmedDisputes, 1);
+});
+
+
+test('pool allocation assigns one fifth of the undistributed cash remainder to Unnyan', () => {
+  assert.deepEqual(calculatePoolAllocation({ totalEntryValue: 1000000, winnerDistributedValue: 750000 }), {
+    totalEntryValue: 1000000, winnerDistributedValue: 750000, remainingValue: 250000,
+    mediatorShareValue: 50000, hostShareValue: 200000,
+  });
+  assert.deepEqual(calculatePoolAllocation({ totalEntryValue: 1000000, winnerDistributedValue: 800000 }), {
+    totalEntryValue: 1000000, winnerDistributedValue: 800000, remainingValue: 200000,
+    mediatorShareValue: 40000, hostShareValue: 160000,
+  });
+  assert.deepEqual(calculatePoolAllocation({ totalEntryValue: 101, winnerDistributedValue: 80 }), {
+    totalEntryValue: 101, winnerDistributedValue: 80, remainingValue: 21,
+    mediatorShareValue: 4, hostShareValue: 17,
+  });
+  assert.throws(() => calculatePoolAllocation({ totalEntryValue: 10, winnerDistributedValue: 11 }), RangeError);
 });
