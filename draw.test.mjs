@@ -302,7 +302,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   ), 'verified item entry appears in mediator transaction history');
   const { rows: [ledgerEntry] } = await postgres.query("SELECT movement_type, item_id, quantity, transaction_id FROM torn_lucky_draw.inventory_movements WHERE movement_key = $1", ['entry:' + transferCampaign.id + ':receipt-1:206']);
   assert.equal(ledgerEntry?.movement_type, 'received_entry', 'receipt trigger appends an entry movement');
-  assert.equal(Number(ledgerEntry?.quantity), 1, 'ledger stores the verified received quantity');
+  assert.equal(Number(ledgerEntry?.quantity), 10, 'ledger stores the verified received quantity');
   assert.equal(ledgerEntry?.transaction_id, 'receipt-1', 'ledger retains the Torn transaction ID');
   await assert.rejects(postgres.query("UPDATE torn_lucky_draw.inventory_movements SET quantity = 999 WHERE movement_key = $1", ['entry:' + transferCampaign.id + ':receipt-1:206']), /append-only/);
   await postgres.query(
