@@ -30,10 +30,58 @@ const dialog = $('host');
 const reportDialog = $('report-dialog');
 const campaignDialog = $('campaign-dialog');
 const notificationsDialog = $('notifications-dialog');
+const adminReportsDialog = $('admin-reports-dialog');
 const notificationList = $('notifications-list');
 
 $('open-notifications').addEventListener('click', () => { void loadNotifications(true); });
 $('close-notifications').addEventListener('click', () => notificationsDialog.close());
+$('open-admin-reports').addEventListener('click', () => { void loadAdminReports(true); });
+$('close-admin-reports').addEventListener('click', () => adminReportsDialog.close());
+async function loadAdminReports(open = false) {
+  const list = $('admin-reports-list');
+  list.replaceChildren(element('p', 'Loading reports…'));
+  if (open && !adminReportsDialog.open) adminReportsDialog.showModal();
+  try {
+    const { reports } = await request('/api/admin/reports');
+    list.replaceChildren();
+    if (!reports.length) {
+      list.append(element('p', 'No campaign reports have been submitted.'));
+      return;
+    }
+    for (const report of reports) {
+      const card = element('article', '');
+      card.className = 'admin-report-card';
+      const title = element('h3', report.campaign_title + ' · ' + (report.status === 'pending' ? 'Pending review' : report.status === 'reviewed_action' ? 'Action recorded' : 'Reviewed · no action'));
+      const meta = element('p', 'Reported by ' + (report.reporter_name || report.reporter_id) + ' · Host ' + (report.host_name || report.host_id) + ' [' + report.host_id + '] · ' + new Date(Number(report.created_at)).toLocaleString());
+      const details = element('p', report.details);
+      card.append(title, meta, details);
+      if (report.status !== 'pending') {
+        card.append(element('p', 'Review: ' + (report.resolution_note || 'No note') + (report.reviewer_name ? ' · ' + report.reviewer_name : '')));
+      } else {
+        const actions = element('div', '');
+        actions.className = 'admin-report-actions';
+        for (const [status, label] of [['reviewed_action', 'Action taken'], ['reviewed_no_action', 'No action']]) {
+          const button = element('button', label);
+          button.className = 'secondary';
+          button.onclick = () => {
+            const note = window.prompt('Add an internal review note (5–1,000 characters):');
+            if (note === null) return;
+            void act(button, async () => {
+              await request('/api/admin/reports/' + report.campaign_id + '/' + report.reporter_id + '/review', { status, note });
+              await loadAdminReports(false);
+            }, message => { $('admin-reports-status').textContent = message; });
+          };
+          actions.append(button);
+        }
+        card.append(actions);
+      }
+      list.append(card);
+    }
+  } catch (error) {
+    list.replaceChildren(element('p', error.message));
+  }
+}
+
 $('mark-all-read').addEventListener('click', () => act($('mark-all-read'), async () => {
   await request('/api/notifications/read-all', {});
   await loadNotifications(true);
@@ -268,6 +316,12 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
     overview.append(hostRow);
     if (Number.isFinite(Number(campaign.host_completed_campaigns))) {
       detailItem(overview, 'Host history', `${campaign.host_completed_campaigns} completed campaigns · ${campaign.host_cancelled_campaigns || 0} cancelled`);
+      if (Number(campaign.host_prizes_awarded || 0) > 0) {
+        detailItem(overview, 'Prize delivery history', `${campaign.host_prizes_received || 0} of ${campaign.host_prizes_awarded} prizes confirmed received`);
+      }
+      if (Number(campaign.host_refunds_due || 0) > 0) {
+        detailItem(overview, 'Refund history', `${campaign.host_refunds_completed || 0} of ${campaign.host_refunds_due} refunds recorded as sent`);
+      }
     }
     const statusText = campaign.cancelled_at ? 'Cancelled'
       : campaign.drawn_at ? 'Finalized'
@@ -511,12 +565,12 @@ async function showCampaignDetails(draw, trigger, forceRefresh = false) {
     }
 
     if (data.refunds?.length) {
-      const refunds = detailSection(root, 'Refund queue');
+      const refunds = detailSection(root, data.isHost || data.isAdmin ? 'Refund queue' : 'Your refund status');
       for (const refund of data.refunds) {
         const item = detailItem(refunds,
-          `Player ${refund.sender_player_id} · ${refund.kind} · ${refund.refunded_at ? 'Refund recorded' : 'Refund required'}`,
+          `${data.isHost || data.isAdmin ? 'Player ' + refund.sender_player_id : 'Your transfer'} · ${refund.kind} · ${refund.refunded_at ? 'Refund recorded' : 'Refund required'}`,
           `${refund.reason} · ${JSON.stringify(refund.assets)} · ${refund.refund_reference ?? ''}`);
-        if (data.isHost && refund.refunded_at == null) {
+        if ((data.isHost || data.isAdmin) && refund.refunded_at == null) {
           const mark = element('button', 'Mark refund sent');
           mark.className = 'secondary';
           mark.onclick = () => {
