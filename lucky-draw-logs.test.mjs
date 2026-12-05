@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   campaignReceivedLogs,
   refundReceivedLogs,
+  prizeReceivedLogs,
   nextReceivedLogParameters,
   receivedLogTypeIds,
 } from './lucky-draw-logs.mjs';
@@ -76,3 +77,23 @@ test('refund parser accepts only exact refund-token incoming transfer logs', () 
   assert.deepEqual(events[0].assets, [{ item_id: 206, quantity: 10 }]);
   assert.throws(() => refundReceivedLogs({ log: [] }, 'invalid'), /Invalid refund token/);
 });
+
+
+test('prize parser accepts only exact prize-token incoming transfer logs', () => {
+  const prizeToken = 'PR-ABCDEF0123456789ABCD';
+  const events = prizeReceivedLogs({ log: [
+    { id: 'prize-1', timestamp: 300, details: { title: 'Item receive' },
+      data: { sender: 1, items: [{ id: 206, qty: 4 }], message: 'Prize ' + prizeToken } },
+    { id: 'wrong-sender', timestamp: 301, details: { title: 'Item receive' },
+      data: { sender: 2, items: [{ id: 206, qty: 4 }], message: prizeToken } },
+    { id: 'wrong-kind', timestamp: 302, details: { title: 'Money send' },
+      data: { sender: 1, money: 100, message: prizeToken } },
+    { id: 'wrong-token', timestamp: 303, details: { title: 'Money receive' },
+      data: { sender: 1, money: 100, message: 'X' + prizeToken + 'Y' } },
+  ] }, prizeToken);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].sender, 1);
+  assert.deepEqual(events[0].assets, [{ item_id: 206, quantity: 4 }]);
+  assert.throws(() => prizeReceivedLogs({ log: [] }, 'invalid'), /Invalid prize token/);
+});
+
