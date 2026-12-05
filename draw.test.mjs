@@ -423,7 +423,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(publicHostProfile.host.player_id, 1);
   assert.ok(Array.isArray(publicHostProfile.campaigns));
   assert.ok(publicHostProfile.campaigns.length <= 20);
-  assert.equal(publicHostProfile.stats.reliability.verifiedRefunds, 1);
+  assert.equal(publicHostProfile.stats.reliability.verifiedRefunds, 0, 'mediator-handled item refunds do not affect host reliability');
   assert.equal(publicHostProfile.stats.reliability.verifiedPrizes, 1);
   assert.equal(publicHostProfile.stats.reliability.score, null);
   assert.equal(JSON.stringify(publicHostProfile).includes('refund_token'), false);
@@ -431,7 +431,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(JSON.stringify(publicHostProfile).includes('entry_token'), false);
   assert.equal((await fetch(base + '/api/hosts/99999999')).status, 404);
   const cancellationDetails = await (await fetch(base + '/api/draws/' + cancellationCampaign.id, { headers: { cookie: player } })).json();
-  assert.equal(cancellationDetails.campaign.host_reliability.verifiedRefunds, 1);
+  assert.equal(cancellationDetails.campaign.host_reliability.verifiedRefunds, 0, 'mediator-handled item refunds do not affect host reliability');
   assert.equal(cancellationDetails.campaign.host_reliability.verifiedPrizes, 1);
   assert.equal(cancellationDetails.campaign.host_reliability.score, null);
   assert.equal(cancellationDetails.hostRefundHistory.length, 1);
