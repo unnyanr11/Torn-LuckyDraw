@@ -488,3 +488,16 @@ dialog form button { justify-self: start; }
 .notification-item.is-unread { border-color: #8d79df88; background: #8d79df12; }
 .notification-item p { margin: 0; color: #c8cad5; }
 #notifications-dialog { width: min(92vw, 620px); max-height: 85vh; overflow: auto; }
+
+
+/* Public host profile */
+#host-profile-dialog { width: min(94vw, 720px); max-height: 88vh; overflow: auto; }
+.host-campaign-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem .8rem; align-items: center; padding: .85rem 0; border-bottom: 1px solid #ffffff16; }
+.host-campaign-row strong { min-width: 0; overflow-wrap: anywhere; }
+.host-campaign-row span, .host-campaign-row small { color: #aeb2c2; }
+.host-campaign-row small { grid-column: 1; }
+.host-campaign-row button { grid-column: 2; grid-row: 1 / span 2; }
+@media (max-width: 560px) {
+  .host-campaign-row { grid-template-columns: 1fr; }
+  .host-campaign-row button { grid-column: 1; grid-row: auto; justify-self: start; }
+}
