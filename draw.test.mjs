@@ -53,6 +53,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   let transferToken;
   let refundToken;
   let prizeToken;
+  let mediatorDepositToken;
   process.env.LUCKY_DRAW_ADMIN_IDS = '9';
   const storedEvidence = new Map();
   const storageFetch = async (url, options = {}) => {
@@ -87,8 +88,12 @@ test('free entries are durable across sessions and the scheduled result is publi
             data: { sender: 4317919, items: [{ id: 206, qty: 10 }], message: 'Refund ' + refundToken } }] : []),
           ...(prizeToken ? [{ id: 'prize-log-verified-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
             data: { sender: 4317919, items: [{ id: 206, qty: 4 }], message: 'Prize ' + prizeToken } }] : []),
-        ] : [{ id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
-          data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } }];
+        ] : [
+          ...(transferToken ? [{ id: 'receipt-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+            data: { sender: 2, items: [{ id: 206, qty: 10 }], message: 'Entry ' + transferToken } }] : []),
+          ...(mediatorDepositToken ? [{ id: 'mediator-deposit-1', timestamp: Math.floor(Date.now() / 1000), details: { title: 'Item receive' },
+            data: { sender: 1, items: [{ id: 206, qty: 2 }], message: 'Deposit ' + mediatorDepositToken } }] : []),
+        ];
         return { log, _metadata: { links: { next: null } } };
       }
       throw new Error('Unexpected Torn endpoint ' + path);
