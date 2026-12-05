@@ -593,3 +593,34 @@ dialog form button { justify-self: start; }
   margin-top: 5px;
   opacity: .7;
 }
+
+
+.mediator-history-tools {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(170px, .45fr) auto;
+  gap: 10px;
+  align-items: center;
+  margin: 12px 0;
+}
+.mediator-history-tools input,
+.mediator-history-tools select { min-width: 0; }
+.mediator-history-summary { color: var(--muted); font-size: .84rem; margin: 8px 0; }
+.mediator-history-pagination {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 24px;
+}
+.mediator-history-pagination span {
+  min-width: 100px;
+  text-align: center;
+  color: var(--muted);
+  font-size: .84rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 650px) {
+  .mediator-history-tools { grid-template-columns: 1fr; }
+  .mediator-history-tools button { justify-self: start; }
+  .mediator-history-pagination { justify-content: space-between; }
+}
