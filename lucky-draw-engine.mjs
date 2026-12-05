@@ -65,15 +65,21 @@ export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity, ent
 }
 
 async function queueCampaignRefunds(tx, campaignId, reason) {
+  const { rows: [campaign] } = await tx.query(
+    'SELECT creator_id, mediator_player_id, entry_item FROM torn_lucky_draw.campaigns WHERE id = $1',
+    [campaignId],
+  );
+  const refundFrom = String(campaign?.entry_item ?? 'Cash').toLowerCase() === 'cash'
+    ? campaign?.creator_id : campaign?.mediator_player_id;
   const { rows } = await tx.query(
     "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $2 WHERE campaign_id = $1 AND state = 'counted' RETURNING *",
     [campaignId, reason],
   );
   for (const receipt of rows) {
     await tx.query(`
-      INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
-      VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-    `, [campaignId, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason]);
+      INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason, refund_from_player_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING
+    `, [campaignId, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason, refundFrom]);
   }
 }
 
@@ -89,6 +95,7 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
     if (campaign.cancelled_at !== null) return { state: 'cancelled' };
     if (campaign.drawn_at !== null) return { state: 'already_drawn' };
     if (campaign.paused_at != null) return { state: 'paused' };
+    if (['awaiting_deposit', 'review_required'].includes(campaign.mediator_prize_status)) return { state: 'awaiting_mediator_prize' };
     if (campaign.closes_at === null) return { state: 'awaiting_minimum' };
     if (now < Number(campaign.closes_at)) return { state: 'entry_open' };
 
