@@ -537,7 +537,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                  LIMIT 1
               ) requirement ON true
              WHERE c.mediator_enabled = true
-             GROUP BY (asset.value->>'item_id')::bigint, requirement.value->>'item'
+             GROUP BY (asset.value->>'item_id')::bigint, asset.value->>'item_id', requirement.value->>'item'
 
             UNION ALL
 
@@ -579,7 +579,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               CROSS JOIN LATERAL jsonb_array_elements(r.assets) AS asset(value)
              WHERE r.kind = 'item'
                AND coalesce(r.refund_from_player_id, c.creator_id) = 4317919
-             GROUP BY (asset.value->>'item_id')::bigint, r.refund_verified_at
+             GROUP BY (asset.value->>'item_id')::bigint, asset.value->>'item_id', r.refund_verified_at
 
             UNION ALL
 
