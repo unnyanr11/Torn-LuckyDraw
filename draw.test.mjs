@@ -47,6 +47,11 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/022_pool_allocations.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/023_enforce_cash_pool_allocations.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/024_preserve_mediator_inventory_history.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/025_query_performance_indexes.sql', import.meta.url), 'utf8'));
+  const { rows: performanceIndexes } = await postgres.query("SELECT indexname FROM pg_indexes WHERE schemaname = 'torn_lucky_draw'");
+  for (const indexName of ['lucky_draw_campaigns_active_closes', 'lucky_draw_entries_campaign_player', 'lucky_draw_receipts_campaign_sender_received', 'lucky_draw_refund_tasks_pending', 'lucky_draw_winners_pending_delivery', 'lucky_draw_notifications_player_created', 'lucky_draw_campaign_events_campaign_visibility_created']) {
+    assert.ok(performanceIndexes.some(index => index.indexname === indexName), 'performance index exists: ' + indexName);
+  }
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
