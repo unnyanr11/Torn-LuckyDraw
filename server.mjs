@@ -494,7 +494,20 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const { rows: [mediator] } = await db.query(
           'SELECT player_id, player_name, EXISTS(SELECT 1 FROM torn_lucky_draw.api_credentials WHERE player_id = 4317919) AS key_connected FROM torn_lucky_draw.accounts WHERE player_id = 4317919',
         );
-        return send(200, { mediator: mediator ?? { player_id: 4317919, player_name: 'Unnyan', key_connected: false }, campaigns: rows });
+        const { rows: poolAllocations } = await db.query(`
+          SELECT a.campaign_id, c.title, c.creator_id, host.player_name AS host_name,
+                 a.currency, a.total_entry_value, a.winner_distributed_value,
+                 a.remaining_value, a.mediator_share_value, a.host_share_value,
+                 a.distribution_percentage, a.calculated_at
+            FROM torn_lucky_draw.pool_allocations a
+            JOIN torn_lucky_draw.campaigns c ON c.id = a.campaign_id
+            LEFT JOIN torn_lucky_draw.accounts host ON host.player_id = c.creator_id
+           ORDER BY a.calculated_at DESC, a.campaign_id DESC LIMIT 100
+        `);
+        return send(200, {
+          mediator: mediator ?? { player_id: 4317919, player_name: 'Unnyan', key_connected: false },
+          campaigns: rows, poolAllocations,
+        });
       }
 
       const mediatorSyncMatch = /^\/api\/admin\/mediator\/campaigns\/([a-f0-9-]{36})\/sync$/.exec(pathname);
