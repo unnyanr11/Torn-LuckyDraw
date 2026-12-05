@@ -507,7 +507,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { reports: rows });
       }
 
-      const reportReviewMatch = /^\\/api\\/admin\\/reports\\/([a-f0-9-]{36})\\/(\\d+)\\/review$/.exec(pathname);
+      const reportReviewMatch = /^\/api\/admin\/reports\/([a-f0-9-]{36})\/(\d+)\/review$/.exec(pathname);
       if (req.method === 'POST' && reportReviewMatch) {
         if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'This action is restricted to Lucky Draw administrators.');
         const reviewBody = await readJson(req);
