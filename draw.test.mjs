@@ -303,6 +303,20 @@ test('free entries are durable across sessions and the scheduled result is publi
     item.transaction_id === 'mediator-deposit-1' &&
     Number(item.quantity) === 2
   ), 'verified mediator prize deposit appears with its Torn log ID and quantity');
+  const historyUrl = base + '/api/admin/mediator/inventory-history?limit=1&offset=0&type=received_prize_deposit';
+  const historyPage = await fetch(historyUrl, { headers: { cookie: unnyanAdmin } });
+  assert.equal(historyPage.status, 200);
+  const historyPayload = await historyPage.json();
+  assert.equal(historyPayload.limit, 1);
+  assert.ok(Number(historyPayload.total) >= 1);
+  assert.equal(historyPayload.transactions.length, 1);
+  assert.equal(historyPayload.transactions[0].movement_type, 'received_prize_deposit');
+  const historySearch = await fetch(base + '/api/admin/mediator/inventory-history?q=mediator-deposit-1', { headers: { cookie: unnyanAdmin } });
+  assert.equal(historySearch.status, 200);
+  const historySearchPayload = await historySearch.json();
+  assert.ok(historySearchPayload.transactions.some(item => item.transaction_id === 'mediator-deposit-1'));
+  assert.equal((await fetch(historyUrl, { headers: { cookie: host } })).status, 403, 'ordinary hosts cannot access paginated inventory history');
+  assert.equal((await fetch(base + '/api/admin/mediator/inventory-history?type=invalid', { headers: { cookie: unnyanAdmin } })).status, 400);
   assert.ok(refreshedMediatorLedger.inventoryTransactions.some(item =>
     item.campaign_id === transferCampaign.id &&
     item.movement_type === 'received_entry' &&
