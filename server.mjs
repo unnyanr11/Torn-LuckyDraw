@@ -387,7 +387,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
 
       const adminDisputesPath = '/api/admin/host-disputes';
       if ((req.method === 'GET' && pathname === adminDisputesPath) ||
-          (req.method === 'POST' && /^\\/api\\/admin\\/host-disputes\\/[0-9a-f-]{36}\\/review$/i.test(pathname))) {
+          (req.method === 'POST' && /^\/api\/admin\/host-disputes\/[0-9a-f-]{36}\/review$/i.test(pathname))) {
         stage = 'admin_host_disputes';
         if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'Administrator access required.');
         if (req.method === 'GET') {
@@ -410,7 +410,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
           `, [statusFilter]);
           return send(200, { disputes: rows });
         }
-        const match = /^\\/api\\/admin\\/host-disputes\\/([0-9a-f-]{36})\\/review$/i.exec(pathname);
+        const match = /^\/api\/admin\/host-disputes\/([0-9a-f-]{36})\/review$/i.exec(pathname);
         const body = await readJson(req);
         const status = body.status;
         const note = typeof body.adminNote === 'string' ? body.adminNote.trim() : '';
