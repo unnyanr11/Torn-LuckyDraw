@@ -13,10 +13,10 @@ const sec = value => String(Math.floor(value / 1000));
 async function preparePage(db, campaignId, ownerId, now) {
   return db.transaction(async tx => {
     const { rows: [campaign] } = await tx.query(
-      'SELECT * FROM torn_lucky_draw.campaigns WHERE id = $1 AND creator_id = $2 FOR UPDATE',
+      'SELECT c.* FROM torn_lucky_draw.campaigns c JOIN torn_lucky_draw.sync_state s ON s.campaign_id = c.id WHERE c.id = $1 AND s.owner_player_id = $2 FOR UPDATE OF c, s',
       [campaignId, ownerId],
     );
-    if (!campaign) throw Object.assign(new Error('Only the campaign host can sync received transfers.'), { status: 403 });
+    if (!campaign) throw Object.assign(new Error('Only the configured transfer recipient can sync received transfers.'), { status: 403 });
     if (campaign.entry_mode !== 'transfer') throw Object.assign(new Error('This is not a transfer campaign.'), { status: 400 });
     if (campaign.drawn_at !== null || campaign.cancelled_at !== null) {
       return { idle: true, campaign };
@@ -166,7 +166,7 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
           await tx.query(`
             INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-          `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Duplicate entry transfer']);
+          `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), 'Duplicate entry transfer', String(campaign.entry_item).toLowerCase() === 'cash' ? campaign.creator_id : campaign.mediator_player_id]);
         }
       } else if (state === 'refund') {
         await tx.query(
@@ -174,9 +174,9 @@ async function processPendingReceipts(db, campaign, secret, torn, now) {
           [campaign.id, receipt.log_id, reason],
         );
         await tx.query(`
-          INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
-          VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-        `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason]);
+          INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason, refund_from_player_id)
+          VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING
+        `, [campaign.id, receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), reason, String(campaign.entry_item).toLowerCase() === 'cash' ? campaign.creator_id : campaign.mediator_player_id]);
         await tx.query(
           'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
           [randomUUID(), receipt.sender_player_id, campaign.id, 'entry_refund_' + receipt.log_id, 'Transfer needs a refund',
