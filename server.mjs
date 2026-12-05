@@ -1436,6 +1436,28 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               campaign.mediator_enabled && String(campaign.entry_item).toLowerCase() !== 'cash' ? campaign.mediator_player_id : campaign.creator_id]);
             refundsQueued += result.rowCount ?? 0;
           }
+          if (campaign.mediator_enabled) {
+            const { rows: deposits } = await tx.query(
+              'SELECT log_id, sender_player_id, assets FROM torn_lucky_draw.mediator_deposits WHERE campaign_id = $1 ORDER BY received_at, log_id',
+              [cancelMatch[1]],
+            );
+            for (const deposit of deposits) {
+              const result = await tx.query(`
+                INSERT INTO torn_lucky_draw.refund_tasks (
+                  campaign_id, log_id, sender_player_id, kind, assets, reason, refund_from_player_id
+                ) VALUES ($1, $2, $3, 'item', $4, $5, $6) ON CONFLICT DO NOTHING
+              `, [cancelMatch[1], 'mediator-prize:' + deposit.log_id, deposit.sender_player_id,
+                JSON.stringify(deposit.assets), 'Campaign cancelled: ' + note, campaign.mediator_player_id]);
+              refundsQueued += result.rowCount ?? 0;
+            }
+            if (deposits.some(deposit => Number(deposit.sender_player_id) === Number(campaign.creator_id))) {
+              await tx.query(
+                'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+                [randomUUID(), campaign.creator_id, cancelMatch[1], 'mediator_prize_refund_queued', 'Item prize return queued',
+                  'The campaign was cancelled. Your item prize deposit is in Unnyan’s return queue and will be marked received only after your incoming Torn log verifies it.', now],
+              );
+            }
+          }
           const { rows: participants } = await tx.query(`
             SELECT DISTINCT participant.player_id
               FROM (
