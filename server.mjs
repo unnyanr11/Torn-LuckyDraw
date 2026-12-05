@@ -445,10 +445,66 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         }
         stage = 'transfer_cron';
         await processTransferCampaigns(now);
+        const mediatorDeposits = await processMediatorPrizeDeposits(now);
         const refunds = await processRefundVerifications(now);
         const reminders = await processRefundReminders(now);
         const prizes = await processPrizeVerifications(now);
-        return send(200, { processed: true, refunds, reminders, prizes });
+        return send(200, { processed: true, mediatorDeposits, refunds, reminders, prizes });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/admin/mediator/campaigns') {
+        stage = 'admin_mediator';
+        if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'Administrator access required.');
+        const { rows } = await db.query(`
+          SELECT c.id, c.title, c.creator_id, host.player_name AS host_name,
+                 c.entry_item, c.entry_item_id, c.mediator_player_id,
+                 c.mediator_prize_status, c.mediator_prize_token,
+                 c.mediator_prize_requirements, c.mediator_prize_deposited_at,
+                 c.drawn_at, c.cancelled_at, c.closes_at,
+                 sync.owner_player_id AS entry_log_owner_id, sync.checked_through AS entry_checked_through,
+                 sync.last_error AS entry_sync_error,
+                 ms.checked_through AS mediator_checked_through, ms.last_error AS mediator_sync_error,
+                 (SELECT count(*)::integer FROM torn_lucky_draw.receipts r WHERE r.campaign_id = c.id) AS entry_receipts,
+                 (SELECT count(*)::integer FROM torn_lucky_draw.mediator_deposits d WHERE d.campaign_id = c.id) AS prize_deposit_logs,
+                 (SELECT count(*)::integer FROM torn_lucky_draw.refund_tasks r WHERE r.campaign_id = c.id AND r.refund_verified_at IS NULL AND coalesce(r.refund_from_player_id, c.creator_id) = 4317919) AS pending_mediator_refunds,
+                 (SELECT count(*)::integer FROM torn_lucky_draw.winners w WHERE w.campaign_id = c.id AND lower(w.prize_item) <> 'cash' AND w.prize_verified_at IS NULL) AS pending_item_prizes
+            FROM torn_lucky_draw.campaigns c
+            LEFT JOIN torn_lucky_draw.accounts host ON host.player_id = c.creator_id
+            LEFT JOIN torn_lucky_draw.sync_state sync ON sync.campaign_id = c.id
+            LEFT JOIN torn_lucky_draw.mediator_sync_state ms ON ms.campaign_id = c.id
+           WHERE c.mediator_player_id = 4317919
+             AND (lower(c.entry_item) <> 'cash' OR c.mediator_prize_status <> 'not_required')
+           ORDER BY c.created_at DESC, c.id DESC LIMIT 100
+        `);
+        const { rows: [mediator] } = await db.query(
+          'SELECT player_id, player_name, EXISTS(SELECT 1 FROM torn_lucky_draw.api_credentials WHERE player_id = 4317919) AS key_connected FROM torn_lucky_draw.accounts WHERE player_id = 4317919',
+        );
+        return send(200, { mediator: mediator ?? { player_id: 4317919, player_name: 'Unnyan', key_connected: false }, campaigns: rows });
+      }
+
+      const mediatorSyncMatch = /^\\/api\\/admin\\/mediator\\/campaigns\\/([a-f0-9-]{36})\\/sync$/.exec(pathname);
+      if (req.method === 'POST' && mediatorSyncMatch) {
+        stage = 'admin_mediator';
+        if (!viewer || !adminIds.has(String(viewer.id))) throw new RequestError(403, 'Administrator access required.');
+        const campaignId = mediatorSyncMatch[1];
+        const { rows: [campaign] } = await db.query(
+          'SELECT entry_item, paused_at, mediator_prize_status FROM torn_lucky_draw.campaigns WHERE id = $1 AND mediator_player_id = 4317919',
+          [campaignId],
+        );
+        if (!campaign) throw new RequestError(404, 'Mediator campaign not found.');
+        let entries = { idle: true };
+        const { rows: [sync] } = await db.query(
+          'SELECT owner_player_id FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaignId],
+        );
+        if (sync && Number(sync.owner_player_id) === 4317919 && campaign.paused_at == null) {
+          entries = await syncCampaignPage({ database: db, campaignId, ownerId: 4317919, credentialSecret, torn, now });
+          await finalizeTransferCampaign(db, campaignId, now);
+        }
+        let prizeDeposit = { idle: true, status: campaign.mediator_prize_status };
+        if (campaign.mediator_prize_status === 'awaiting_deposit') {
+          prizeDeposit = await syncMediatorPrizeDeposit({ database: db, campaignId, mediatorId: 4317919, credentialSecret, torn, now });
+        }
+        return send(200, { synced: true, entries, prizeDeposit });
       }
 
       const adminDisputesPath = '/api/admin/host-disputes';
@@ -1225,12 +1281,19 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
       const syncMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/sync$/.exec(pathname);
       if (syncMatch) {
         stage = 'transfer_sync';
-        const { rows: [syncCampaign] } = await db.query('SELECT creator_id, paused_at FROM torn_lucky_draw.campaigns WHERE id = $1', [syncMatch[1]]);
+        const { rows: [syncCampaign] } = await db.query(`
+          SELECT c.paused_at, s.owner_player_id
+            FROM torn_lucky_draw.campaigns c
+            JOIN torn_lucky_draw.sync_state s ON s.campaign_id = c.id
+           WHERE c.id = $1
+        `, [syncMatch[1]]);
         if (!syncCampaign) throw new RequestError(404, 'Campaign not found.');
-        if (String(syncCampaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can synchronize this campaign.');
+        if (String(syncCampaign.owner_player_id) !== String(viewer.id) && !adminIds.has(String(viewer.id))) {
+          throw new RequestError(403, 'Only the configured receiving account or a platform administrator can synchronize this campaign.');
+        }
         if (syncCampaign.paused_at != null) throw new RequestError(409, 'Resume the campaign before synchronizing transfers.');
         const result = await syncCampaignPage({
-          database: db, campaignId: syncMatch[1], ownerId: viewer.id,
+          database: db, campaignId: syncMatch[1], ownerId: Number(syncCampaign.owner_player_id),
           credentialSecret, torn, now,
         });
         const finalization = await finalizeTransferCampaign(db, syncMatch[1], now);
@@ -1544,6 +1607,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
   };
   handler.processDue = processDue;
   handler.processTransferCampaigns = processTransferCampaigns;
+  handler.processMediatorPrizeDeposits = processMediatorPrizeDeposits;
   handler.processRefundVerifications = processRefundVerifications;
   handler.processRefundReminders = processRefundReminders;
   handler.processPrizeVerifications = processPrizeVerifications;
@@ -1564,7 +1628,7 @@ export function createApp(options) {
   const transferInterval = setInterval(async () => {
     if (transferProcessing) return;
     transferProcessing = true;
-    try { await handler.processTransferCampaigns(); } catch { console.error('Could not process transfer campaigns.'); }
+    try { await handler.processTransferCampaigns(); await handler.processMediatorPrizeDeposits(); } catch { console.error('Could not process transfer campaigns and mediator deposits.'); }
     finally { transferProcessing = false; }
   }, 60000).unref();
   let refundProcessing = false;
