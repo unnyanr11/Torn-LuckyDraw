@@ -155,7 +155,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal((await post('/api/draws/' + transferCampaign.id + '/resume', {}, host)).status, 200);
   assert.equal((await post('/api/draws/' + transferCampaign.id + '/resume', {}, host)).status, 409);
   const { rows: [resumedPause] } = await postgres.query(
-    'SELECT resumed_at FROM torn_lucky_draw.campaign_pauses WHERE campaign_id = $1 ORDER BY id DESC LIMIT 1',
+    'SELECT resumed_at FROM torn_lucky_draw.campaign_pauses WHERE campaign_id = $1 ORDER BY paused_at DESC LIMIT 1',
     [transferCampaign.id],
   );
   assert.ok(resumedPause.resumed_at);
