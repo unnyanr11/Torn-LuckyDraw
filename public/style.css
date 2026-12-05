@@ -646,3 +646,9 @@ dialog form button { justify-self: start; }
   text-underline-offset: .2em;
 }
 .notification-item a:hover { color: #e3dbff; }
+
+.submission-status-refunded {
+  border-color: #e4b45d80;
+  color: #f5d08b;
+  background: #e4b45d12;
+}
