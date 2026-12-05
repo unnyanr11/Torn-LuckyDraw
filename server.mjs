@@ -905,7 +905,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     }
   };
   handler.processDue = processDue;
-  handler.processTransferCampaigns = processTransferCampaigns;
   return handler;
 }
 
@@ -919,17 +918,8 @@ export function createApp(options) {
     try { await handler.processDue(); } catch { console.error('Could not process scheduled draws.'); }
     finally { processing = false; }
   }, 5000).unref();
-  let transferProcessing = false;
-  const transferInterval = setInterval(async () => {
-    if (transferProcessing) return;
-    transferProcessing = true;
-    try { await handler.processTransferCampaigns(); } catch { console.error('Could not process transfer campaigns.'); }
-    finally { transferProcessing = false; }
-  }, 60000).unref();
-
   server.on('close', () => {
     clearInterval(interval);
-    clearInterval(transferInterval);
   });
   return server;
 }
