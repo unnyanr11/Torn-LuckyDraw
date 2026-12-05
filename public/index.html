@@ -124,6 +124,44 @@
     <div class="dialog-head"><h2 id="host-profile-heading">Host profile</h2><button id="close-host-profile" class="secondary" type="button">Close</button></div>
     <div id="host-profile-content"></div>
   </dialog>
+  <dialog id="host-feedback-dialog" class="surface" aria-labelledby="host-feedback-heading">
+    <div class="dialog-head"><h2 id="host-feedback-heading">Rate this host</h2><button id="close-host-feedback" class="secondary" type="button">Close</button></div>
+    <p>Only the aggregate rating is public. Your optional written note is private to moderators.</p>
+    <p id="host-feedback-status" role="status"></p>
+    <form id="host-feedback-form">
+      <label>Overall experience
+        <select name="rating" required>
+          <option value="5">5 — Excellent</option><option value="4">4 — Good</option>
+          <option value="3">3 — Average</option><option value="2">2 — Poor</option><option value="1">1 — Very poor</option>
+        </select>
+      </label>
+      <label>Private note (optional)
+        <textarea name="note" maxlength="1000" placeholder="Share details for moderators. Do not include API keys or passwords."></textarea>
+      </label>
+      <button class="primary">Submit rating</button>
+    </form>
+  </dialog>
+  <dialog id="host-dispute-dialog" class="surface" aria-labelledby="host-dispute-heading">
+    <div class="dialog-head"><h2 id="host-dispute-heading">Report a host concern</h2><button id="close-host-dispute" class="secondary" type="button">Close</button></div>
+    <p>This report is private and reviewed by moderators. It is not shown to the host or attached to your public profile.</p>
+    <p id="host-dispute-status" role="status"></p>
+    <form id="host-dispute-form">
+      <label>Issue
+        <select name="category" required>
+          <option value="prize_not_received">Prize not received</option>
+          <option value="refund_not_received">Refund not received</option>
+          <option value="entry_issue">Entry or eligibility issue</option>
+          <option value="fairness_concern">Fairness concern</option>
+          <option value="communication">Communication</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      <label>What happened?
+        <textarea name="details" minlength="10" maxlength="2000" required placeholder="Explain the issue and include relevant campaign details. Keep API keys and passwords private."></textarea>
+      </label>
+      <button class="primary">Submit private report</button>
+    </form>
+  </dialog>
   <dialog id="notifications-dialog" class="surface" aria-labelledby="notifications-heading">
     <div class="dialog-head"><h2 id="notifications-heading">Notifications</h2><button id="close-notifications" class="secondary" type="button">Close</button></div>
     <div id="notifications-list"></div>
