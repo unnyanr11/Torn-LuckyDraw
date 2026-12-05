@@ -419,9 +419,16 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               };
             }
           } catch (error) {
+            const reason = error instanceof RequestError
+              ? error.message
+              : [5, 8, 14].includes(error?.code)
+                ? 'The host Torn API request limit was reached. Wait a little and check again.'
+                : [7, 16].includes(error?.code)
+                  ? 'The host Torn key needs access to received money and item logs.'
+                  : 'The host Torn logs could not be checked right now. Try again shortly.';
             participation = {
               state: 'unavailable',
-              reason: error instanceof RequestError ? error.message : 'The host Torn logs could not be checked right now.',
+              reason,
               transfer: null,
               checkedAt: now,
             };
@@ -762,7 +769,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             throw new RequestError(409, 'Winner replacement is allowed only during the final 24 hours before reveal.');
           }
           const { rows: [candidate] } = await tx.query(
-            "SELECT player_id, player_name FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved' LIMIT 1",
+            "SELECT player_id, player_name FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND player_id = $2 AND status = 'approved' AND refunded_at IS NULL LIMIT 1",
             [overrideMatch[1], replacementId],
           );
           if (!candidate) throw new RequestError(400, 'The replacement must be a verified entrant in this campaign.');
