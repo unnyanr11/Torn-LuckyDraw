@@ -329,13 +329,13 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     const { rows: tasks } = await db.query(`
       SELECT w.campaign_id, w.prize_rank, w.player_id, w.prize_item, w.quantity,
              w.prize_token, c.creator_id, c.drawn_at,
-             CASE WHEN lower(w.prize_item) = 'cash' THEN c.creator_id ELSE c.mediator_player_id END AS prize_sender_id,
+             CASE WHEN c.mediator_enabled AND lower(w.prize_item) <> 'cash' THEN c.mediator_player_id ELSE c.creator_id END AS prize_sender_id,
              winner_key.encrypted_key AS winner_key, sender_key.encrypted_key AS sender_key
         FROM torn_lucky_draw.winners w
         JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id
         LEFT JOIN torn_lucky_draw.api_credentials winner_key ON winner_key.player_id = w.player_id
         LEFT JOIN torn_lucky_draw.api_credentials sender_key
-          ON sender_key.player_id = CASE WHEN lower(w.prize_item) = 'cash' THEN c.creator_id ELSE c.mediator_player_id END
+          ON sender_key.player_id = CASE WHEN c.mediator_enabled AND lower(w.prize_item) <> 'cash' THEN c.mediator_player_id ELSE c.creator_id END
        WHERE w.prize_verified_at IS NULL AND c.reveal_at IS NOT NULL AND c.reveal_at <= $1
        ORDER BY w.campaign_id, w.prize_rank LIMIT 20
     `, [now]);
@@ -472,8 +472,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             LEFT JOIN torn_lucky_draw.accounts host ON host.player_id = c.creator_id
             LEFT JOIN torn_lucky_draw.sync_state sync ON sync.campaign_id = c.id
             LEFT JOIN torn_lucky_draw.mediator_sync_state ms ON ms.campaign_id = c.id
-           WHERE c.mediator_player_id = 4317919
-             AND (lower(c.entry_item) <> 'cash' OR c.mediator_prize_status <> 'not_required')
+           WHERE c.mediator_enabled = true AND c.mediator_player_id = 4317919
            ORDER BY c.created_at DESC, c.id DESC LIMIT 100
         `);
         const { rows: [mediator] } = await db.query(
@@ -929,7 +928,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         const winners = revealed || adminOverrideWindow
           ? await db.query(
             isHost || isAdmin
-              ? 'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, CASE WHEN $2 OR lower(prize_item) = \'cash\' THEN prize_token ELSE NULL END AS prize_token, prize_verified_at, prize_received_log_id FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank'
+              ? 'SELECT w.prize_rank, w.player_id, w.player_name, w.prize_item, w.quantity, w.percentage, CASE WHEN $2 OR NOT c.mediator_enabled OR lower(w.prize_item) = \'cash\' THEN w.prize_token ELSE NULL END AS prize_token, CASE WHEN c.mediator_enabled AND lower(w.prize_item) <> \'cash\' THEN c.mediator_player_id ELSE c.creator_id END AS prize_sender_id, w.prize_verified_at, w.prize_received_log_id FROM torn_lucky_draw.winners w JOIN torn_lucky_draw.campaigns c ON c.id = w.campaign_id WHERE w.campaign_id = $1 ORDER BY w.prize_rank'
               : 'SELECT prize_rank, player_id, player_name, prize_item, quantity, percentage, prize_verified_at FROM torn_lucky_draw.winners WHERE campaign_id = $1 ORDER BY prize_rank',
             isHost || isAdmin ? [campaign.id, isAdmin] : [campaign.id],
           )
@@ -1227,17 +1226,17 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               entry_token, entry_verification, entry_item, entry_item_id, quantity_per_ticket, max_tickets_per_player,
               prize_mode, prizes, deposit_mode, maximum_deposit, minimum_entries,
               days_after_threshold, closing_policy, reveal_delay_hours, fair_entry_rules,
-              mediator_player_id, mediator_prize_token, mediator_prize_requirements, mediator_prize_status
+              mediator_player_id, mediator_prize_token, mediator_prize_requirements, mediator_prize_status, mediator_enabled
             ) VALUES (
               $1, $2, $3, NULL, $4, 'transfer', $5, $6, $7, 'token', $8, $9, $10, 1,
               $11, $12, $13, $14, $15, $16, 'entry_threshold', $17, true,
-              4317919, $18, $19, $20
+              4317919, $18, $19, $20, $21
             )
           `, [
             id, title, description, viewer.id, audience, factionId, entryToken, entryItem,
             entryItemId, quantity, prizeMode, JSON.stringify(cleanPrizes), depositMode, maximumDeposit,
             minimumEntries, daysAfterThreshold, revealDelayHours, mediatorPrizeToken,
-            JSON.stringify(mediatorPrizeRequirements), mediatorPrizeStatus,
+            JSON.stringify(mediatorPrizeRequirements), mediatorPrizeStatus, needsMediator,
           ]);
           await tx.query(
             'INSERT INTO torn_lucky_draw.sync_state (campaign_id, owner_player_id, parameters) VALUES ($1, $2, $3)',
