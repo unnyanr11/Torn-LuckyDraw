@@ -184,6 +184,23 @@ async function loadAdminMediator() {
         element('p', 'Entry asset: ' + campaign.entry_item + ' · Entry log owner: Torn #' + campaign.entry_log_owner_id),
         element('p', 'Saved entry logs: ' + campaign.entry_receipts + ' · Prize deposit logs: ' + campaign.prize_deposit_logs),
         element('p', 'Pending mediator refunds: ' + campaign.pending_mediator_refunds + ' · Pending item prizes: ' + campaign.pending_item_prizes));
+      const entryInventory = Array.isArray(campaign.entry_inventory) ? campaign.entry_inventory : [];
+      const prizeInventory = Array.isArray(campaign.prize_deposit_inventory) ? campaign.prize_deposit_inventory : [];
+      if (entryInventory.length) {
+        card.append(element('strong', 'Verified entry items in custody'));
+        const list = element('ul', '');
+        for (const asset of entryInventory) list.append(element('li', (asset.quantity || 0) + ' × ' + campaign.entry_item + ' (item #' + asset.item_id + ')'));
+        card.append(list);
+      }
+      if (prizeInventory.length) {
+        card.append(element('strong', 'Fixed prize items received'));
+        const list = element('ul', '');
+        for (const asset of prizeInventory) {
+          const itemName = (campaign.mediator_prize_requirements || []).find(item => Number(item.item_id) === Number(asset.item_id))?.item || ('Item #' + asset.item_id);
+          list.append(element('li', (asset.quantity || 0) + ' × ' + itemName));
+        }
+        card.append(list);
+      }
       const state = campaign.mediator_prize_status || 'not_required';
       card.append(element('p', 'Fixed item prize deposit: ' + state.replaceAll('_', ' ')));
       if (Array.isArray(campaign.mediator_prize_requirements) && campaign.mediator_prize_requirements.length) {
