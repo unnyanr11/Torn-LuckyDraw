@@ -259,7 +259,12 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(hostDepositDetails.mediatorPrizeToken, mediatorDepositToken);
   const mediatorAdminList = await fetch(base + '/api/admin/mediator/campaigns', { headers: { cookie: unnyanAdmin } });
   assert.equal(mediatorAdminList.status, 200);
-  assert.ok((await mediatorAdminList.json()).campaigns.some(item => item.id === fixedItemPrizeCampaign.id));
+  const mediatorAdminPayload = await mediatorAdminList.json();
+  assert.ok(mediatorAdminPayload.campaigns.some(item => item.id === fixedItemPrizeCampaign.id));
+  assert.ok(Array.isArray(mediatorAdminPayload.inventoryLedger), 'administrator response includes consolidated item inventory');
+  for (const field of ['received_quantity', 'reserved_quantity', 'awaiting_refund_quantity', 'verified_refunded_quantity', 'delivered_quantity', 'remaining_quantity']) {
+    if (mediatorAdminPayload.inventoryLedger.length) assert.ok(field in mediatorAdminPayload.inventoryLedger[0], 'inventory ledger includes ' + field);
+  }
   const hostMediatorList = await fetch(base + '/api/admin/mediator/campaigns', { headers: { cookie: host } });
   assert.equal(hostMediatorList.status, 403, 'ordinary hosts cannot access the mediator console');
   const handlerForMediator = server.listeners('request')[0];
