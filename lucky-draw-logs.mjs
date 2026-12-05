@@ -127,3 +127,35 @@ export function refundReceivedLogs(payload, token) {
   }
   return result;
 }
+
+/** Parse a recipient's official incoming Torn log for a unique prize token. */
+export function prizeReceivedLogs(payload, token) {
+  if (!/^PR-[A-F0-9]{20}$/.test(token)) throw new Error('Invalid prize token.');
+  const log = payload?.log;
+  if (!Array.isArray(log) || log.length > 100) throw new Error('Torn did not return a supported prize log page.');
+  const matches = new RegExp(`(^|[^A-Z0-9])${token}([^A-Z0-9]|$)`, 'i');
+  const result = [];
+  const whole = value => Number.isSafeInteger(value) && value > 0;
+  for (const row of log) {
+    const title = row?.details?.title;
+    const data = row?.data;
+    if (!['Money receive', 'Item receive'].includes(title) || typeof data?.message !== 'string' || !matches.test(data.message)) continue;
+    if (typeof row.id !== 'string' || !row.id || row.id.length > 200 || !whole(row.timestamp) ||
+        !whole(data.sender) || data.message.length > 4000) throw new Error('A matching prize log has unsupported identity fields.');
+    const assets = [];
+    if (title === 'Money receive') {
+      const amount = data.money ?? data.amount;
+      if (!whole(amount)) throw new Error('A matching prize cash log has an invalid amount.');
+      assets.push({ quantity: amount });
+    } else {
+      if (!Array.isArray(data.items) || !data.items.length || data.items.length > 1000) throw new Error('A matching prize item log has an invalid item list.');
+      for (const item of data.items) {
+        if (!whole(item?.id) || !whole(item?.qty)) throw new Error('A matching prize item log has invalid quantities.');
+        assets.push({ item_id: item.id, quantity: item.qty });
+      }
+    }
+    result.push({ id: row.id, sender: data.sender, timestamp: row.timestamp,
+      kind: title === 'Money receive' ? 'cash' : 'item', message: data.message, assets });
+  }
+  return result;
+}
