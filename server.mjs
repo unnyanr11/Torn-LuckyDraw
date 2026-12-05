@@ -230,7 +230,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             const logRead = await readCampaignHostLogs(campaign, now, url.searchParams.get('refresh') === '1');
             const ownMatches = logRead.matches
               .filter(entry => Number(entry.sender) === Number(viewer.id))
-              .sort((a, b) => b.timestamp - a.timestamp);
+              .sort((a, b) => a.timestamp - b.timestamp);
             if (ownMatches.length) {
               const pauseWindows = (await db.query(
                 'SELECT paused_at, resumed_at FROM torn_lucky_draw.campaign_pauses WHERE campaign_id = $1',
@@ -239,22 +239,33 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               const eligibility = await checkCampaignEligibility({
                 database: db, campaign, playerId: viewer.id, credentialSecret, torn,
               });
-              const decision = eligibility.eligible ? classifyReceivedTransfer({
-                campaign,
-                receipt: { sender: ownMatches[0].sender, timestamp: ownMatches[0].timestamp, kind: ownMatches[0].kind, assets: ownMatches[0].assets },
-                entryItemId: campaign.entry_item_id,
-                alreadyEntered: false,
-                enrolled: true,
-                level: eligibility.level ?? null,
-                factionId: eligibility.factionId ?? null,
-                pausedAtReceipt: pauseWindows.some(window =>
-                  ownMatches[0].timestamp * 1000 >= Number(window.paused_at) &&
-                  (window.resumed_at == null || ownMatches[0].timestamp * 1000 < Number(window.resumed_at))),
-              }) : { state: 'refund', reason: eligibility.reason };
+              let selected = null;
+              for (const entry of ownMatches) {
+                const decision = eligibility.eligible ? classifyReceivedTransfer({
+                  campaign,
+                  receipt: { sender: entry.sender, timestamp: entry.timestamp, kind: entry.kind, assets: entry.assets },
+                  entryItemId: campaign.entry_item_id,
+                  alreadyEntered: selected?.state === 'counted',
+                  enrolled: true,
+                  level: eligibility.level ?? null,
+                  factionId: eligibility.factionId ?? null,
+                  pausedAtReceipt: pauseWindows.some(window =>
+                    entry.timestamp * 1000 >= Number(window.paused_at) &&
+                    (window.resumed_at == null || entry.timestamp * 1000 < Number(window.resumed_at))),
+                }) : {
+                  state: eligibility.reason?.startsWith('Sign in with a valid Torn key') ? 'pending' : 'refund',
+                  reason: eligibility.reason,
+                };
+                if (decision.state === 'counted') {
+                  if (!selected || selected.state !== 'counted') selected = { state: 'counted', reason: decision.reason, entry };
+                } else if (!selected || selected.state !== 'counted') {
+                  selected = { ...decision, entry };
+                }
+              }
               participation = {
-                state: decision.state === 'counted' ? 'successful' : decision.state === 'refund' ? 'invalid' : 'pending',
-                reason: decision.reason,
-                transfer: { kind: ownMatches[0].kind, assets: ownMatches[0].assets, timestamp: ownMatches[0].timestamp },
+                state: selected?.state === 'counted' ? 'successful' : selected?.state === 'pending' ? 'pending' : 'invalid',
+                reason: selected?.reason ?? null,
+                transfer: selected?.entry ? { kind: selected.entry.kind, assets: selected.entry.assets, timestamp: selected.entry.timestamp } : null,
                 checkedAt: logRead.checkedAt,
               };
             } else {
