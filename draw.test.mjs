@@ -45,6 +45,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/020_central_item_mediator.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/021_mediator_enable_flag.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/022_pool_allocations.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/023_enforce_cash_pool_allocations.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -301,6 +302,16 @@ test('free entries are durable across sessions and the scheduled result is publi
     'SELECT mediator_enabled FROM torn_lucky_draw.campaigns WHERE id = $1', [cashOnlyCampaign.id],
   );
   assert.equal(cashOnlyStored.mediator_enabled, false, 'cash-only campaigns keep the original host route');
+  await assert.rejects(
+    postgres.query(`
+      INSERT INTO torn_lucky_draw.pool_allocations (
+        campaign_id, total_entry_value, winner_distributed_value, remaining_value,
+        mediator_share_value, host_share_value, distribution_percentage, calculated_at
+      ) VALUES ($1, 100000, 75000, 25000, 5000, 20000, 75, $2)
+    `, [cashOnlyCampaign.id, Date.now()]),
+    /only allowed for cash-entry pool campaigns/,
+    'fixed-prize cash campaigns must not receive pool allocations',
+  );
 
   const insufficientResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Insufficient entry campaign', description: '',
@@ -310,6 +321,16 @@ test('free entries are durable across sessions and the scheduled result is publi
   }, host);
   assert.equal(insufficientResponse.status, 201);
   const insufficientCampaign = await insufficientResponse.json();
+  await assert.rejects(
+    postgres.query(`
+      INSERT INTO torn_lucky_draw.pool_allocations (
+        campaign_id, total_entry_value, winner_distributed_value, remaining_value,
+        mediator_share_value, host_share_value, distribution_percentage, calculated_at
+      ) VALUES ($1, 100000, 75000, 25000, 5000, 20000, 75, $2)
+    `, [insufficientCampaign.id, Date.now()]),
+    /only allowed for cash-entry pool campaigns/,
+    'item-denominated pool campaigns must not receive cash allocations',
+  );
   await postgres.query(`
     INSERT INTO torn_lucky_draw.receipts
       (campaign_id, log_id, sender_player_id, received_at, kind, assets, message, state, reason)
