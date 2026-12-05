@@ -1,0 +1,30 @@
+name: Verify Torn refunds
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required secrets
+        env:
+          CRON_URL: ${{ secrets.LUCKY_DRAW_CRON_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          test -n "$CRON_URL" || { echo "Missing LUCKY_DRAW_CRON_URL repository secret"; exit 1; }
+          test -n "$CRON_SECRET" || { echo "Missing CRON_SECRET repository secret"; exit 1; }
+      - name: Sync Torn logs and verify refund receipts
+        env:
+          CRON_URL: ${{ secrets.LUCKY_DRAW_CRON_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --max-time 120 \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            "$CRON_URL"
