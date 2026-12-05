@@ -31,6 +31,7 @@ const notificationsDialog = $('notifications-dialog');
 const notificationList = $('notifications-list');
 
 $('open-notifications').addEventListener('click', () => { void loadNotifications(true); });
+$('close-host-profile').addEventListener('click', () => $('host-profile-dialog').close());
 $('close-notifications').addEventListener('click', () => notificationsDialog.close());
 $('mark-all-read').addEventListener('click', () => act($('mark-all-read'), async () => {
   await request('/api/notifications/read-all', {});
@@ -133,9 +134,8 @@ function card(draw, viewer) {
   host.className = 'draw-host';
   host.append(element('span', 'Hosted by'));
   const profile = element('a', `${draw.creator_name || 'Torn player'} [${draw.creator_id}]`);
-  profile.href = 'https://www.torn.com/profiles.php?XID=' + encodeURIComponent(draw.creator_id);
-  profile.target = '_blank';
-  profile.rel = 'noopener noreferrer';
+  profile.href = '/host?id=' + encodeURIComponent(draw.creator_id);
+  profile.addEventListener('click', event => { event.preventDefault(); void showHostProfile(draw.creator_id, profile); });
   profile.className = 'draw-host-profile';
   host.append(profile);
   node.append(host);
@@ -229,6 +229,60 @@ function displayDate(value) {
   return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString();
 }
 
+async function showHostProfile(playerId, trigger) {
+  const root = $('host-profile-content');
+  root.replaceChildren(element('p', 'Loading host profile…'));
+  openDialog($('host-profile-dialog'), trigger);
+  try {
+    const data = await request('/api/hosts/' + encodeURIComponent(playerId));
+    const host = data.host, stats = data.stats, reliability = stats.reliability;
+    root.replaceChildren();
+    const intro = detailSection(root, host.player_name || 'Torn player', 'Public host profile · Torn player #' + host.player_id);
+    const scoreText = reliability.score == null
+      ? `Building history · ${reliability.verified} verified · ${reliability.overdue} overdue`
+      : `${reliability.score}/100 · ${reliability.verified} verified of ${reliability.assessed} assessed outcomes`;
+    detailItem(intro, 'Host reliability', scoreText);
+    detailItem(intro, 'Completed campaigns', String(stats.completedCampaigns));
+    detailItem(intro, 'Active campaigns', String(stats.activeCampaigns));
+    detailItem(intro, 'Cancelled campaigns', String(stats.cancelledCampaigns));
+    detailItem(intro, 'Verified refunds', String(reliability.verifiedRefunds));
+    detailItem(intro, 'Verified prize deliveries', String(reliability.verifiedPrizes));
+    detailItem(intro, 'Overdue obligations', String(reliability.overdue));
+    if (reliability.pending) detailItem(intro, 'Still being verified', String(reliability.pending));
+    const note = element('p', 'Reliability uses only app-verifiable refunds and prize deliveries. An obligation becomes overdue after 72 hours only when the recipient has a stored Torn API key. Newer obligations and those without a key remain pending. A score appears after at least three assessed outcomes.');
+    note.className = 'form-note';
+    intro.append(note);
+    const history = detailSection(root, 'Campaign history',
+      data.campaigns.length >= data.campaignsLimit ? 'Showing the 20 most recent campaigns.' : 'Public campaign activity only.');
+    if (!data.campaigns.length) history.append(element('p', 'No campaigns yet.'));
+    for (const campaign of data.campaigns) {
+      const row = element('article', '');
+      row.className = 'host-campaign-row';
+      const state = campaign.cancelled_at ? 'Cancelled' : campaign.drawn_at ? 'Finalized'
+        : campaign.paused_at != null ? 'Paused'
+          : campaign.closes_at && Number(campaign.closes_at) <= Date.now() ? 'Closing' : 'Open';
+      row.append(element('strong', campaign.title), element('span', state),
+        element('small', `${campaign.entry_mode === 'transfer' ? 'Verified transfer' : 'Free entry'} · ${campaign.participant_count} participants`));
+      const open = element('button', 'View campaign');
+      open.type = 'button'; open.className = 'secondary';
+      open.addEventListener('click', () => {
+        $('host-profile-dialog').close();
+        void showCampaignDetails({ id: campaign.id }, open);
+      });
+      row.append(open); history.append(row);
+    }
+    if (data.recentRefunds.length) {
+      const refunds = detailSection(root, 'Recent verified refunds', 'Anonymized recipient-log-confirmed refunds.');
+      const list = element('ul', '');
+      for (const item of data.recentRefunds) list.append(element('li', `${item.title} · verified ${displayDate(item.verified_at)}`));
+      refunds.append(list);
+    }
+    const torn = element('a', 'Open Torn profile ↗');
+    torn.href = 'https://www.torn.com/profiles.php?XID=' + encodeURIComponent(host.player_id);
+    torn.target = '_blank'; torn.rel = 'noopener noreferrer'; root.append(torn);
+  } catch (error) { root.replaceChildren(element('p', error.message)); }
+}
+
 async function showCampaignDetails(draw, trigger) {
   const root = $('campaign-details-content');
   root.replaceChildren(element('p', 'Loading campaign details…'));
@@ -243,9 +297,8 @@ async function showCampaignDetails(draw, trigger) {
     hostRow.className = 'campaign-host-summary';
     hostRow.append(element('span', 'Hosted by'));
     const hostProfile = element('a', `${campaign.creator_name || 'Torn player'} [${campaign.creator_id}]`);
-    hostProfile.href = 'https://www.torn.com/profiles.php?XID=' + encodeURIComponent(campaign.creator_id);
-    hostProfile.target = '_blank';
-    hostProfile.rel = 'noopener noreferrer';
+    hostProfile.href = '/host?id=' + encodeURIComponent(campaign.creator_id);
+    hostProfile.addEventListener('click', event => { event.preventDefault(); void showHostProfile(campaign.creator_id, hostProfile); });
     hostRow.append(hostProfile);
     overview.append(hostRow);
     if (Number.isFinite(Number(campaign.host_completed_campaigns))) {
