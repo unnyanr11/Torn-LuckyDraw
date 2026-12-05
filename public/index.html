@@ -14,7 +14,7 @@
     <header class="topbar">
       <a class="brand" href="/"><span class="mark" aria-hidden="true">✦</span> Torn Lucky Draw</a>
       <div id="account" class="account" hidden>
-        <span id="player"></span><button id="open-notifications" class="secondary" type="button" hidden>Notifications <span id="notification-count"></span></button><button id="logout" class="secondary" type="button">Sign out</button>
+        <span id="player"></span><button id="open-admin-reports" class="secondary" type="button" hidden>Reports</button><button id="open-notifications" class="secondary" type="button" hidden>Notifications <span id="notification-count"></span></button><button id="logout" class="secondary" type="button">Sign out</button>
       </div>
     </header>
     <section class="landing" id="landing">
@@ -156,6 +156,11 @@
     <span class="light-edge" aria-hidden="true"></span>
     <div class="dialog-head"><h2 id="campaign-details-heading">Campaign details</h2><button id="close-campaign" class="secondary" type="button">Close</button></div>
     <div id="campaign-details-content"></div>
+  </dialog>
+  <dialog id="admin-reports-dialog" class="surface" aria-labelledby="admin-reports-heading">
+    <div class="dialog-head"><h2 id="admin-reports-heading">Campaign reports</h2><button id="close-admin-reports" class="secondary" type="button">Close</button></div>
+    <p id="admin-reports-status" role="status"></p>
+    <div id="admin-reports-list"></div>
   </dialog>
   <dialog id="notifications-dialog" class="surface" aria-labelledby="notifications-heading">
     <div class="dialog-head"><h2 id="notifications-heading">Notifications</h2><button id="close-notifications" class="secondary" type="button">Close</button></div>
