@@ -761,7 +761,9 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { excluded: true, refundQueued: true });
       }
 
-      // Refund receipt is never host-declared; only recipient Torn logs can verify it.\n\n      const cancelMatch = /^\/api\/draws\/([a-f0-9-]{36})\/cancel$/.exec(pathname);
+      // Refund receipt is never host-declared; only recipient Torn logs can verify it.
+
+      const cancelMatch = /^\/api\/draws\/([a-f0-9-]{36})\/cancel$/.exec(pathname);
       if (cancelMatch) {
         const note = typeof body.note === 'string' ? body.note.trim() : '';
         if (note.length < 3 || note.length > 2000) throw new RequestError(400, 'Give a cancellation reason (3–2,000 characters).');
