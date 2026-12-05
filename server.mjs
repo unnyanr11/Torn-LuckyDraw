@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { tornGet } from './torn.mjs';
 import { decryptTornKey, encryptTornKey } from './lucky-draw-credentials.mjs';
 import { checkCampaignEligibility, syncCampaignPage } from './lucky-draw-sync.mjs';
+import { refundReceivedLogs, receivedLogTypeIds, nextReceivedLogParameters } from './lucky-draw-logs.mjs';
 import { finalizeTransferCampaign } from './lucky-draw-engine.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -114,6 +115,72 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
     }
   }
 
+  async function processRefundVerifications(now = Date.now()) {
+    if (!credentialSecret) return { checked: 0, verified: 0, waiting: 0 };
+    const { rows: tasks } = await db.query(`
+      SELECT r.campaign_id, r.log_id, r.sender_player_id, r.kind, r.assets,
+             r.refund_token, c.creator_id, a.encrypted_key
+        FROM torn_lucky_draw.refund_tasks r
+        JOIN torn_lucky_draw.campaigns c ON c.id = r.campaign_id
+        LEFT JOIN torn_lucky_draw.api_credentials a ON a.player_id = r.sender_player_id
+       WHERE r.refund_verified_at IS NULL
+       ORDER BY r.campaign_id, r.log_id LIMIT 20
+    `);
+    let checked = 0, verified = 0, waiting = 0;
+    const sameAssets = (left, right) => {
+      const normalize = values => (Array.isArray(values) ? values : [])
+        .map(value => ({ item_id: value.item_id == null ? null : Number(value.item_id), quantity: Number(value.quantity) }))
+        .sort((a, b) => Number(a.item_id ?? 0) - Number(b.item_id ?? 0) || a.quantity - b.quantity);
+      return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
+    };
+    for (const task of tasks) {
+      if (!task.encrypted_key) { waiting++; continue; }
+      checked++;
+      try {
+        const key = decryptTornKey(task.encrypted_key, credentialSecret);
+        const types = receivedLogTypeIds(await torn('/torn/logtypes', key));
+        let parameters = { from: String(Math.max(0, Math.floor(now / 1000) - 90 * 86400)), to: String(Math.floor(now / 1000)), limit: '100', log: types };
+        let match = null;
+        for (let page = 0; page < 10; page++) {
+          const payload = await torn('/user/log?' + new URLSearchParams(parameters).toString(), key);
+          const events = refundReceivedLogs(payload, task.refund_token);
+          match = events.find(event => Number(event.sender) === Number(task.creator_id) &&
+            event.kind === task.kind && sameAssets(event.assets, task.assets)) ?? null;
+          if (match) break;
+          const next = nextReceivedLogParameters(payload, parameters);
+          if (next === null) break;
+          parameters = { ...next, log: types };
+        }
+        if (!match) continue;
+        await db.transaction(async tx => {
+          const { rows: [updated] } = await tx.query(`
+            UPDATE torn_lucky_draw.refund_tasks
+               SET refund_verified_at = $3, refund_received_log_id = $4
+             WHERE campaign_id = $1 AND log_id = $2 AND refund_verified_at IS NULL
+             RETURNING campaign_id, sender_player_id
+          `, [task.campaign_id, task.log_id, match.timestamp * 1000, match.id]);
+          if (!updated) return;
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.notifications (id, player_id, campaign_id, event_type, title, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (player_id, campaign_id, event_type) DO NOTHING',
+            [randomUUID(), task.sender_player_id, task.campaign_id, 'refund_received_' + task.log_id, 'Refund verified',
+              'Your refund was verified against your incoming Torn transfer log.', now],
+          );
+          await tx.query(
+            'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [task.campaign_id, task.sender_player_id, 'refund_verified', 'host',
+              JSON.stringify({ playerId: task.sender_player_id, logId: task.log_id, receivedLogId: match.id }), now],
+          );
+        });
+        verified++;
+      } catch (error) {
+        waiting++;
+        console.error('Refund log verification failed', { campaignId: task.campaign_id,
+          receiptLogId: task.log_id, message: String(error?.message ?? error).slice(0, 300) });
+      }
+    }
+    return { checked, verified, waiting };
+  }
+
   const handler = async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -150,7 +217,8 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         }
         stage = 'transfer_cron';
         await processTransferCampaigns(now);
-        return send(200, { processed: true });
+        const refunds = await processRefundVerifications(now);
+        return send(200, { processed: true, refunds });
       }
 
       if (req.method === 'GET' && pathname === '/api/draws') {
@@ -259,10 +327,12 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             isHost ? [campaign.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
-        const refunds = isHost
+        const refunds = viewer
           ? await db.query(
-            'SELECT log_id, sender_player_id, kind, assets, reason, refunded_at, refund_reference, refund_token FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id',
-            [campaign.id],
+            isHost
+              ? 'SELECT log_id, sender_player_id, kind, assets, reason, refund_token, refund_verified_at, refund_received_log_id FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id'
+              : 'SELECT log_id, sender_player_id, kind, assets, reason, refund_verified_at FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY log_id',
+            isHost ? [campaign.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
         const adminOverrideWindow = isAdmin && campaign.reveal_at != null && now >= Number(campaign.reveal_at) - 86400000 && now < Number(campaign.reveal_at);
@@ -691,31 +761,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         return send(200, { excluded: true, refundQueued: true });
       }
 
-      const refundMatch = /^\/api\/draws\/([a-f0-9-]{36})\/refunds\/([A-Za-z0-9._~-]{1,200})\/mark$/.exec(pathname);
-      if (refundMatch) {
-        const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
-        if (reference.length < 3 || reference.length > 200) throw new RequestError(400, 'Enter a valid Torn refund transfer reference.');
-        await db.transaction(async tx => {
-          const { rows: [campaign] } = await tx.query(
-            'SELECT creator_id, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
-            [refundMatch[1]],
-          );
-          if (!campaign) throw new RequestError(404, 'Campaign not found.');
-          if (String(campaign.creator_id) !== String(viewer.id)) throw new RequestError(403, 'Only the host can record refunds.');
-          const { rows: [task] } = await tx.query(
-            'UPDATE torn_lucky_draw.refund_tasks SET refunded_at = $3, refund_reference = $4 WHERE campaign_id = $1 AND log_id = $2 AND refunded_at IS NULL RETURNING *',
-            [refundMatch[1], refundMatch[2], now, reference],
-          );
-          if (!task) throw new RequestError(404, 'Refund task is missing or already marked complete.');
-          await tx.query(
-            'INSERT INTO torn_lucky_draw.refund_events (campaign_id, log_id, assets, transfer_reference, created_at) VALUES ($1, $2, $3, $4, $5)',
-            [refundMatch[1], refundMatch[2], JSON.stringify(task.assets), reference, now],
-          );
-        });
-        return send(200, { refunded: true });
-      }
-
-      const cancelMatch = /^\/api\/draws\/([a-f0-9-]{36})\/cancel$/.exec(pathname);
+      // Refund receipt is never host-declared; only recipient Torn logs can verify it.\n\n      const cancelMatch = /^\/api\/draws\/([a-f0-9-]{36})\/cancel$/.exec(pathname);
       if (cancelMatch) {
         const note = typeof body.note === 'string' ? body.note.trim() : '';
         if (note.length < 3 || note.length > 2000) throw new RequestError(400, 'Give a cancellation reason (3–2,000 characters).');
