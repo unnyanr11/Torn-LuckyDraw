@@ -34,6 +34,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/010_log_verified_refunds.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/011_refund_queue_timestamp.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/013_prize_delivery_tokens.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/014_campaign_deletion_guard.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -213,6 +214,15 @@ test('free entries are durable across sessions and the scheduled result is publi
   refundToken = pendingRefund.refund_token;
   assert.match(refundToken, /^RF-[A-F0-9]{20}$/);
   assert.equal(pendingRefund.refund_verified_at, null);
+  await assert.rejects(
+    postgres.query('DELETE FROM torn_lucky_draw.campaigns WHERE id = $1', [insufficientCampaign.id]),
+    /participant or audit history and cannot be deleted/,
+  );
+  const { rows: [retainedCampaign] } = await postgres.query(
+    'SELECT id, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1', [insufficientCampaign.id],
+  );
+  assert.equal(retainedCampaign.id, insufficientCampaign.id);
+  assert.equal(retainedCampaign.cancelled_at, null);
   const handlerForRefunds = server.listeners('request')[0];
   const verification = await handlerForRefunds.processRefundVerifications();
   assert.equal(verification.verified, 1);
