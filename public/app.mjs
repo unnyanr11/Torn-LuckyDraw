@@ -484,8 +484,10 @@ async function showCampaignDetails(draw, trigger) {
       const refunds = detailSection(root, 'Refund status');
       for (const refund of data.refunds) {
         const verified = Boolean(refund.refund_verified_at);
+        const ageHours = refund.refund_queued_at ? Math.max(0, (Date.now() - Number(refund.refund_queued_at)) / 3600000) : 0;
+        const overdue = !verified && ageHours >= 24;
         const item = detailItem(refunds,
-          `Player ${refund.sender_player_id} · ${refund.kind} · ${verified ? 'Received — verified from Torn logs' : 'Awaiting Torn log verification'}`,
+          `Player ${refund.sender_player_id} · ${refund.kind} · ${verified ? 'Received — verified from Torn logs' : overdue ? 'Pending over 24 hours' : 'Awaiting Torn log verification'}`,
           `${refund.reason} · ${JSON.stringify(refund.assets)}`);
         if (data.isHost && refund.refund_token) {
           const tokenLabel = element('strong', 'Refund message token');
@@ -512,6 +514,15 @@ async function showCampaignDetails(draw, trigger) {
           item.append(element('p', verified
             ? 'Your incoming Torn transfer log matched the refund token and expected assets.'
             : 'The app is checking your incoming Torn logs. No action is needed. Sign in with your Torn account to allow verification.'));
+        }
+        if (!verified && data.isHost && refund.refund_reminder_sent_at) {
+          item.append(element('p', 'Reminder sent to host at ' + displayDate(refund.refund_reminder_sent_at)));
+        }
+        if (!verified && data.isHost && refund.refund_escalated_at) {
+          item.append(element('p', 'Participant follow-up sent at ' + displayDate(refund.refund_escalated_at)));
+        }
+        if (!verified && overdue) {
+          item.append(element('p', 'This refund has been pending for more than 24 hours. The status remains unverified until the recipient’s incoming Torn log confirms it.'));
         }
         if (verified) {
           item.append(element('p', `Verified at ${displayDate(refund.refund_verified_at)}${refund.refund_received_log_id ? ' · Torn log ' + refund.refund_received_log_id : ''}`));
