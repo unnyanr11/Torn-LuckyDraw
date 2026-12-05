@@ -300,14 +300,6 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             isHost || isAdmin ? [campaign.id] : [campaign.id, viewer.id],
           )
           : { rows: [] };
-        const receipts = viewer
-          ? await db.query(
-            isHost
-              ? 'SELECT log_id, sender_player_id, received_at, kind, assets, message, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 ORDER BY received_at DESC, log_id'
-              : 'SELECT log_id, sender_player_id, received_at, kind, assets, state, reason FROM torn_lucky_draw.receipts WHERE campaign_id = $1 AND sender_player_id = $2 ORDER BY received_at DESC, log_id LIMIT 100',
-            isHost ? [campaign.id] : [campaign.id, viewer.id],
-          )
-          : { rows: [] };
         const refunds = isHost
           ? await db.query(
             'SELECT log_id, sender_player_id, kind, assets, reason, refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1 ORDER BY log_id',
@@ -321,15 +313,13 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             [campaign.id],
           )
           : { rows: [] };
-        const sync = isHost
-          ? (await db.query('SELECT checked_through, has_more, last_sync_at, last_error FROM torn_lucky_draw.sync_state WHERE campaign_id = $1', [campaign.id])).rows[0] ?? null
-          : null;
+
         return send(200, {
           campaign: publicCampaign, isHost, isAdmin, enrolled: participation.state === 'successful', participation,
           entryToken: viewer || isHost ? campaign.entry_token : null,
           isFavorite, activity: activity.rows,
-          submissions: submissions.rows, receipts: receipts.rows,
-          refunds: refunds.rows, winners: winners.rows, sync,
+          submissions: submissions.rows,
+          refunds: refunds.rows, winners: winners.rows,
         });
       }
 
