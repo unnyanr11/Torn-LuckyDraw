@@ -53,6 +53,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/005_full_campaign_schema.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/006_transfer_sync.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/008_campaign_experience.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/009_campaign_delete_protection.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
@@ -377,6 +378,19 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.ok(cancelledSubmission.refunded_at);
   assert.equal(cancelledSubmission.refund_reference, 'CANCEL-REFUND-001');
   assert.equal((await post('/api/draws/' + cancellationCampaign.id + '/refunds/submission-' + submissionId + '/mark', { reference: 'CANCEL-REFUND-002' }, host)).status, 404);
+  await assert.rejects(
+    postgres.query('DELETE FROM torn_lucky_draw.campaigns WHERE id = $1', [cancellationCampaign.id]),
+    /Campaigns with participation or financial activity cannot be deleted/,
+  );
+  const { rows: [retainedCancelledCampaign] } = await postgres.query(
+    'SELECT cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1', [cancellationCampaign.id],
+  );
+  assert.ok(retainedCancelledCampaign.cancelled_at);
+  const { rows: [retainedRefundTask] } = await postgres.query(
+    'SELECT refunded_at, refund_reference FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1', [cancellationCampaign.id],
+  );
+  assert.ok(retainedRefundTask.refunded_at);
+  assert.equal(retainedRefundTask.refund_reference, 'CANCEL-REFUND-001');
 
   const draw = { title: 'Test draw', closesAt: Date.now() + 800 };
   assert.equal((await post('/api/draws', draw)).status, 401);
