@@ -48,6 +48,9 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/023_enforce_cash_pool_allocations.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/024_preserve_mediator_inventory_history.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/025_query_performance_indexes.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/026_append_only_inventory_movements.sql', import.meta.url), 'utf8'));
+  const { rows: movementLedgerTable } = await postgres.query("SELECT tablename FROM pg_tables WHERE schemaname = 'torn_lucky_draw' AND tablename = 'inventory_movements'");
+  assert.equal(movementLedgerTable.length, 1, 'append-only inventory movement ledger table exists');
   const { rows: performanceIndexes } = await postgres.query("SELECT indexname FROM pg_indexes WHERE schemaname = 'torn_lucky_draw'");
   for (const indexName of ['lucky_draw_campaigns_active_closes', 'lucky_draw_entries_campaign_player', 'lucky_draw_receipts_campaign_sender_received', 'lucky_draw_refund_tasks_pending', 'lucky_draw_winners_pending_delivery', 'lucky_draw_notifications_player_created', 'lucky_draw_campaign_events_campaign_visibility_created']) {
     assert.ok(performanceIndexes.some(index => index.indexname === indexName), 'performance index exists: ' + indexName);
@@ -297,6 +300,11 @@ test('free entries are durable across sessions and the scheduled result is publi
     item.movement_type === 'received_entry' &&
     item.transaction_id === 'receipt-1'
   ), 'verified item entry appears in mediator transaction history');
+  const { rows: [ledgerEntry] } = await postgres.query("SELECT movement_type, item_id, quantity, transaction_id FROM torn_lucky_draw.inventory_movements WHERE movement_key = $1", ['entry:' + transferCampaign.id + ':receipt-1:206']);
+  assert.equal(ledgerEntry?.movement_type, 'received_entry', 'receipt trigger appends an entry movement');
+  assert.equal(Number(ledgerEntry?.quantity), 1, 'ledger stores the verified received quantity');
+  assert.equal(ledgerEntry?.transaction_id, 'receipt-1', 'ledger retains the Torn transaction ID');
+  await assert.rejects(postgres.query("UPDATE torn_lucky_draw.inventory_movements SET quantity = 999 WHERE movement_key = $1", ['entry:' + transferCampaign.id + ':receipt-1:206']), /append-only/);
   await postgres.query(
     'UPDATE torn_lucky_draw.campaigns SET drawn_at = $2 WHERE id = $1',
     [transferCampaign.id, Date.now() - 60 * 86400000],
