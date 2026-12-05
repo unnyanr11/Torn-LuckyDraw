@@ -1365,7 +1365,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         if (note.length < 3 || note.length > 2000) throw new RequestError(400, 'Explain why this receipt is excluded (3–2,000 characters).');
         await db.transaction(async tx => {
           const { rows: [campaign] } = await tx.query(
-            'SELECT creator_id, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
+            'SELECT creator_id, mediator_player_id, entry_item, drawn_at, cancelled_at FROM torn_lucky_draw.campaigns WHERE id = $1 FOR UPDATE',
             [excludeMatch[1]],
           );
           if (!campaign) throw new RequestError(404, 'Campaign not found.');
@@ -1388,13 +1388,12 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               );
             }
           }
+          const refundFrom = String(campaign.entry_item).toLowerCase() === 'cash'
+            ? campaign.creator_id : campaign.mediator_player_id;
           await tx.query(`
             INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason, refund_from_player_id)
             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING
-          `, [excludeMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), note,
-            String((await tx.query('SELECT entry_item, mediator_player_id, creator_id FROM torn_lucky_draw.campaigns WHERE id = $1', [excludeMatch[1]])).rows[0].entry_item).toLowerCase() === 'cash'
-              ? (await tx.query('SELECT creator_id FROM torn_lucky_draw.campaigns WHERE id = $1', [excludeMatch[1]])).rows[0].creator_id
-              : (await tx.query('SELECT mediator_player_id FROM torn_lucky_draw.campaigns WHERE id = $1', [excludeMatch[1]])).rows[0].mediator_player_id]);
+          `, [excludeMatch[1], receipt.log_id, receipt.sender_player_id, receipt.kind, JSON.stringify(receipt.assets), note, refundFrom]);
         });
         return send(200, { excluded: true, refundQueued: true });
       }
