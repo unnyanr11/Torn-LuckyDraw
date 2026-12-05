@@ -64,7 +64,25 @@ export function choosePrizeWinners(players, prizes, prizeMode, poolQuantity, ent
   return winners;
 }
 
-async function queueCampaignRefunds(tx, campaignId, reason) {
+async function queueCampaignRefunds(tx, campaignId, reason, campaign) {
+  // Directly verified participants have no retained raw receipt rows. Refund
+  // their derived entry records as well as any legacy counted receipts.
+  if (campaign?.entry_mode === 'transfer') {
+    const { rows: submissions } = await tx.query(
+      "SELECT id, player_id, quantity FROM torn_lucky_draw.submissions WHERE campaign_id = $1 AND status = 'approved' AND refunded_at IS NULL",
+      [campaignId],
+    );
+    for (const submission of submissions) {
+      const assets = campaign.entry_item_id == null
+        ? [{ quantity: Number(submission.quantity) }]
+        : [{ item_id: Number(campaign.entry_item_id), quantity: Number(submission.quantity) }];
+      await tx.query(`
+        INSERT INTO torn_lucky_draw.refund_tasks (campaign_id, log_id, sender_player_id, kind, assets, reason)
+        VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
+      `, [campaignId, 'submission-' + submission.id, submission.player_id,
+        campaign.entry_item_id == null ? 'money' : 'item', JSON.stringify(assets), reason]);
+    }
+  }
   const { rows } = await tx.query(
     "UPDATE torn_lucky_draw.receipts SET state = 'refund', reason = $2 WHERE campaign_id = $1 AND state = 'counted' RETURNING *",
     [campaignId, reason],
@@ -100,12 +118,12 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
               coalesce(sum(quantity), 0)::bigint AS pool,
               coalesce(sum(tickets), 0)::integer AS entries
          FROM torn_lucky_draw.submissions
-        WHERE campaign_id = $1 AND status = 'approved'`,
+        WHERE campaign_id = $1 AND status = 'approved' AND refunded_at IS NULL`,
       [campaignId],
     );
     if (Number(stats.entries) < Number(campaign.minimum_entries)) {
       const reason = 'The campaign closed without reaching its minimum verified-entry threshold.';
-      await queueCampaignRefunds(tx, campaignId, reason);
+      await queueCampaignRefunds(tx, campaignId, reason, campaign);
       await tx.query(
         'UPDATE torn_lucky_draw.campaigns SET cancelled_at = $2, cancellation_reason = $3 WHERE id = $1',
         [campaignId, now, reason],
@@ -125,7 +143,7 @@ export async function finalizeTransferCampaign(db, campaignId, now = Date.now())
     const { rows: players } = await tx.query(
       `SELECT player_id, min(player_name) AS player_name
          FROM torn_lucky_draw.submissions
-        WHERE campaign_id = $1 AND status = 'approved'
+        WHERE campaign_id = $1 AND status = 'approved' AND refunded_at IS NULL
         GROUP BY player_id ORDER BY player_id`,
       [campaignId],
     );
