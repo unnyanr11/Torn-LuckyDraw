@@ -120,12 +120,6 @@ test('free entries are durable across sessions and the scheduled result is publi
   refundToken = transferCampaign.refundToken;
   assert.match(refundToken, /^RF-[A-F0-9]{20}$/);
   assert.match(transferCampaign.entryToken, /^TH-[A-F0-9]{20}$/);
-  const hostCampaignDetails = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: host } }).then(response => response.json());
-  assert.equal(hostCampaignDetails.refundToken, refundToken);
-  assert.equal(hostCampaignDetails.campaign.refund_token, undefined);
-  const participantCampaignDetails = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } }).then(response => response.json());
-  assert.equal(participantCampaignDetails.refundToken, null);
-  assert.equal(participantCampaignDetails.campaign.refund_token, undefined);
   const { rows: [storedTransfer] } = await postgres.query(
     'SELECT entry_mode, closes_at, entry_token, entry_item_id, minimum_entries, reveal_delay_hours FROM torn_lucky_draw.campaigns WHERE id = $1',
     [transferCampaign.id],
@@ -136,6 +130,13 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(storedTransfer.entry_item_id, 206);
   assert.equal(storedTransfer.minimum_entries, 1);
   assert.equal(storedTransfer.reveal_delay_hours, 48);
+  const hostCampaignDetails = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: host } }).then(response => response.json());
+  assert.equal(hostCampaignDetails.refundToken, refundToken);
+  assert.equal(hostCampaignDetails.campaign.refund_token, undefined);
+  const participantCampaignDetails = await fetch(base + '/api/draws/' + transferCampaign.id, { headers: { cookie: player } }).then(response => response.json());
+  assert.equal(participantCampaignDetails.refundToken, null);
+  assert.equal(participantCampaignDetails.campaign.refund_token, undefined);
+
   const { rows: syncRows } = await postgres.query(
     'SELECT owner_player_id FROM torn_lucky_draw.sync_state WHERE campaign_id = $1',
     [transferCampaign.id],
