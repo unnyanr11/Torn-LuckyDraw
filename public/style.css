@@ -580,3 +580,24 @@ dialog form button { justify-self: start; }
 @media (max-width: 680px) {
   .host-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+.fairness-verification-result {
+  margin: .65rem 0;
+  padding: .7rem .85rem;
+  border: 1px solid #ffffff18;
+  border-radius: 10px;
+  color: #c5c7d2;
+  background: #ffffff05;
+  line-height: 1.5;
+}
+.fairness-verification-result.is-valid {
+  border-color: #36b78388;
+  color: #9cf0bd;
+  background: #16a34a12;
+}
+.fairness-verification-result.is-invalid {
+  border-color: #e16b6b88;
+  color: #ffaaaa;
+  background: #e16b6b12;
+}
