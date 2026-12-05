@@ -335,6 +335,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               let selected = existingEntry
                 ? { state: 'counted', reason: 'A verified entry is already recorded for this player.', entry: null }
                 : null;
+              const duplicateEntries = [];
               for (const entry of ownMatches) {
                 const decision = eligibility.eligible ? classifyReceivedTransfer({
                   campaign,
@@ -358,8 +359,12 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                     if (!selected?.entry) selected = { state: 'counted', reason: 'Your verified entry is confirmed.', entry, decision };
                     continue;
                   }
-                  if (existingEntry || selected?.state === 'counted') {
+                  if (existingEntry) {
                     await queueDuplicateTransferRefund(campaign, viewer, entry, now);
+                    continue;
+                  }
+                  if (selected?.state === 'counted') {
+                    duplicateEntries.push(entry);
                     continue;
                   }
                   selected = { state: 'counted', reason: decision.reason, entry, decision };
@@ -372,6 +377,11 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
                   campaign, viewer, selected.entry, selected.decision, eligibility, now,
                 );
                 if (!saved.saved) selected = { state: 'pending', reason: saved.reason, entry: selected.entry };
+              }
+              if (selected?.state === 'counted') {
+                for (const duplicate of duplicateEntries) {
+                  await queueDuplicateTransferRefund(campaign, viewer, duplicate, now);
+                }
               }
               participation = {
                 state: selected?.state === 'counted' ? 'successful' : selected?.state === 'pending' ? 'pending' : 'invalid',
