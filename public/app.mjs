@@ -186,6 +186,7 @@ async function loadAdminMediator() {
         element('p', 'Pending mediator refunds: ' + campaign.pending_mediator_refunds + ' · Pending item prizes: ' + campaign.pending_item_prizes));
       const entryInventory = Array.isArray(campaign.entry_inventory) ? campaign.entry_inventory : [];
       const prizeInventory = Array.isArray(campaign.prize_deposit_inventory) ? campaign.prize_deposit_inventory : [];
+      const prizeRequirements = Array.isArray(campaign.mediator_prize_requirements) ? campaign.mediator_prize_requirements : JSON.parse(campaign.mediator_prize_requirements || '[]');
       if (entryInventory.length) {
         card.append(element('strong', 'Verified entry items in custody'));
         const list = element('ul', '');
@@ -196,17 +197,17 @@ async function loadAdminMediator() {
         card.append(element('strong', 'Fixed prize items received'));
         const list = element('ul', '');
         for (const asset of prizeInventory) {
-          const itemName = (campaign.mediator_prize_requirements || []).find(item => Number(item.item_id) === Number(asset.item_id))?.item || ('Item #' + asset.item_id);
+          const itemName = prizeRequirements.find(item => Number(item.item_id) === Number(asset.item_id))?.item || ('Item #' + asset.item_id);
           list.append(element('li', (asset.quantity || 0) + ' × ' + itemName));
         }
         card.append(list);
       }
       const state = campaign.mediator_prize_status || 'not_required';
       card.append(element('p', 'Fixed item prize deposit: ' + state.replaceAll('_', ' ')));
-      if (Array.isArray(campaign.mediator_prize_requirements) && campaign.mediator_prize_requirements.length) {
+      if (prizeRequirements.length) {
         const requirements = element('ul', '');
         requirements.className = 'detail-bullet-list';
-        for (const item of campaign.mediator_prize_requirements) {
+        for (const item of prizeRequirements) {
           requirements.append(element('li', item.quantity + ' × ' + item.item + ' (item #' + item.item_id + ')'));
         }
         card.append(requirements);
