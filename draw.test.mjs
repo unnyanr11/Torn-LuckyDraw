@@ -35,6 +35,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   await postgres.exec(readFileSync(new URL('./database/011_refund_queue_timestamp.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/013_prize_delivery_tokens.sql', import.meta.url), 'utf8'));
   await postgres.exec(readFileSync(new URL('./database/014_campaign_deletion_guard.sql', import.meta.url), 'utf8'));
+  await postgres.exec(readFileSync(new URL('./database/015_refund_reminders_and_escalation.sql', import.meta.url), 'utf8'));
   const database = {
     async query(sql, values) {
       const result = await postgres.query(sql, values);
