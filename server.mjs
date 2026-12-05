@@ -1178,13 +1178,13 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
               'INSERT INTO torn_lucky_draw.mediator_sync_state (campaign_id, owner_player_id, parameters) VALUES ($1, $2, $3)',
               [id, 4317919, syncParameters],
             );
-          );
+          }
           await tx.query(
             'INSERT INTO torn_lucky_draw.campaign_events (campaign_id, actor_player_id, event_type, visibility, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
             [id, viewer.id, 'campaign_created', 'public', JSON.stringify({ title }), now],
           );
         });
-        return send(201, { id, entryToken });
+        return send(201, { id, entryToken, mediatorPrizeToken, mediatorPlayerId: needsMediator ? 4317919 : null, mediatorPrizeRequirements });
       }
 
       const enrollMatch = /^\/api\/draws\/([a-f0-9-]{36})\/enroll$/.exec(pathname);
@@ -1196,6 +1196,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
         );
         if (!campaign) throw new RequestError(404, 'Campaign not found.');
         if (campaign.entry_mode !== 'transfer') throw new RequestError(400, 'Only transfer campaigns use enrollment.');
+        if (['awaiting_deposit', 'review_required'].includes(campaign.mediator_prize_status)) throw new RequestError(409, 'Item prizes must be received and verified by Unnyan before enrollment opens.');
         if (String(campaign.creator_id) === String(viewer.id)) throw new RequestError(403, 'Hosts cannot enroll in their own campaigns.');
         if (campaign.paused_at != null) throw new RequestError(409, 'This campaign is temporarily paused by its host.');
         if (campaign.cancelled_at !== null || campaign.drawn_at !== null || (campaign.closes_at !== null && Number(campaign.closes_at) <= now)) {
