@@ -293,7 +293,7 @@ export function createRequestHandler({ database: db, origin, verify = verifyTorn
             ORDER BY (c.id::text IS NOT DISTINCT FROM $2) DESC, c.closes_at DESC LIMIT 100
           ) draw
         `, [viewer?.id ?? 0, url.searchParams.get('draw'), now]);
-        return send(200, { viewer, campaigns: rows.map(row => row.campaign) });
+        return send(200, { viewer: viewer ? { ...viewer, isAdmin: adminIds.has(String(viewer.id)) } : null, campaigns: rows.map(row => row.campaign) });
       }
 
       const detailsMatch = /^\/api\/draws\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(pathname);
