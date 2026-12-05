@@ -278,6 +278,30 @@ test('free entries are durable across sessions and the scheduled result is publi
   assert.equal(insufficientPlayersRefund.log_id, 'submission-' + insufficientPlayersSubmissionId);
   assert.equal(insufficientPlayersRefund.sender_player_id, 2);
 
+  const cashRefundCampaignResponse = await post('/api/draws', {
+    entryMode: 'transfer', title: 'Cash refund kind test', description: '',
+    audience: 'all', entryItem: 'Cash', quantityPerTicket: 100,
+    prizeMode: 'pool', prizes: [{ percentage: 50 }],
+    depositMode: 'fixed', minimumEntries: 5, daysAfterThreshold: 7, revealDelayHours: 24,
+  }, host);
+  assert.equal(cashRefundCampaignResponse.status, 201);
+  const cashRefundCampaign = await cashRefundCampaignResponse.json();
+  await postgres.query(`
+    INSERT INTO torn_lucky_draw.submissions
+      (id, campaign_id, player_id, player_name, quantity, tickets, transfer_reference, evidence, status, created_at)
+    VALUES ('44444444-4444-4444-8444-444444444444', $1, 2, 'Player 2', 100, 1, 'cash-entry', 'verified cash entry', 'approved', $2)
+  `, [cashRefundCampaign.id, Date.now()]);
+  await postgres.query('UPDATE torn_lucky_draw.campaigns SET closes_at = $2 WHERE id = $1', [cashRefundCampaign.id, Date.now() - 1000]);
+  const cashRefundResult = await finalizeTransferCampaign(database, cashRefundCampaign.id, Date.now());
+  assert.equal(cashRefundResult.state, 'insufficient_entries');
+  const { rows: [cashRefundTask] } = await postgres.query(
+    'SELECT kind, assets FROM torn_lucky_draw.refund_tasks WHERE campaign_id = $1',
+    [cashRefundCampaign.id],
+  );
+  assert.equal(cashRefundTask.kind, 'cash');
+  const cashAssets = typeof cashRefundTask.assets === 'string' ? JSON.parse(cashRefundTask.assets) : cashRefundTask.assets;
+  assert.equal(cashAssets[0].quantity, 100);
+
   const cancellationCampaignResponse = await post('/api/draws', {
     entryMode: 'transfer', title: 'Cancellation refund test', description: 'Verified entrant refund',
     audience: 'all', entryItem: 'Xanax', quantityPerTicket: 10,
