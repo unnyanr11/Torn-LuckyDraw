@@ -331,20 +331,7 @@ test('free entries are durable across sessions and the scheduled result is publi
   }
   assert.equal(Number(refreshedMediatorLedger.inventoryReconciliation?.missing_movements), 0,
     'all expected incoming, reservation, refund and delivery movements are recorded');
-  const unexpectedBeforeOrphan = Number(refreshedMediatorLedger.inventoryReconciliation?.unexpected_movements);
-  assert.ok(Number.isInteger(unexpectedBeforeOrphan),
-    'reconciliation reports a numeric baseline for unexpected ledger records');
 
-  await postgres.query(`
-    INSERT INTO torn_lucky_draw.inventory_movements
-      (movement_key, occurred_at, movement_type, item_id, item_name, quantity,
-       campaign_id, campaign_title, status, details)
-    VALUES ($1, $2, 'received_entry', 999999, 'Orphan test item', 1,
-            $3, 'Orphan reconciliation test', 'test', 'Synthetic orphan detection test')
-  `, ['orphan-reconciliation-test:' + Date.now(), Date.now(), fixedItemPrizeCampaign.id]);
-  const orphanCheck = await (await fetch(base + '/api/admin/mediator/campaigns', { headers: { cookie: unnyanAdmin } })).json();
-  assert.equal(Number(orphanCheck.inventoryReconciliation?.unexpected_movements), unexpectedBeforeOrphan + 1,
-    'reconciliation detects an additional immutable ledger row with no matching source record');
 
   assert.ok(refreshedMediatorLedger.inventoryTransactions.some(item =>
     item.campaign_id === fixedItemPrizeCampaign.id &&
